@@ -254,3 +254,47 @@ func newEchoRegistry() tool.ToolRegistry {
 	_ = r.Register(def, handler)
 	return r
 }
+
+func TestResumeKeepsRequestBudget(t *testing.T) {
+	ctx := t.Context()
+	store := checkpoint.NewMapIterationStore()
+	first := newMock(toolCallResponseWithUsage("1", "echo", "{}", 100))
+	a := New(agent.Config{ID: "budget"}, WithCaller(first), WithIterationStore(store), WithToolRegistry(newEchoRegistry()))
+	_, err := a.Run(ctx, &schema.RunRequest{
+		SessionID: "s", Messages: []schema.Message{schema.NewUserMessage(schema.ProtocolOpenAIChat, "go")},
+		Options: &schema.RunOptions{RunTokenBudget: 200},
+	})
+	if err == nil {
+		t.Fatal("expected interruption after first batch")
+	}
+	second := newMock(toolCallResponseWithUsage("2", "echo", "{}", 100), stopResponseWithUsage("extra", 100))
+	resumed := New(agent.Config{ID: "budget"}, WithCaller(second), WithIterationStore(store), WithToolRegistry(newEchoRegistry()))
+	resp, err := resumed.Resume(ctx, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StopReason != schema.StopReasonBudgetExhausted || resp.Usage.TotalTokens != 200 || second.Calls() != 1 {
+		t.Fatalf("resume exceeded original budget: %+v, calls=%d", resp, second.Calls())
+	}
+}
+
+func TestResumePreCallBudget(t *testing.T) {
+	for name, budget := range map[string]*checkpoint.TokenBudget{
+		"legacy":    nil,
+		"estimated": {Limit: 200, Consumed: 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := checkpoint.NewMapIterationStore()
+			cp := &checkpoint.Checkpoint{SessionID: "s", Budget: budget, Usage: schema.Usage{TotalTokens: 100}}
+			if err := store.Save(t.Context(), cp); err != nil {
+				t.Fatal(err)
+			}
+			mock := newMock()
+			a := New(agent.Config{ID: "a"}, WithCaller(mock), WithIterationStore(store), WithRunTokenBudget(100))
+			resp, err := a.Resume(t.Context(), "s")
+			if err != nil || resp.StopReason != schema.StopReasonBudgetExhausted || mock.Calls() != 0 {
+				t.Fatalf("resume=%+v err=%v", resp, err)
+			}
+		})
+	}
+}

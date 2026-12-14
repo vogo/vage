@@ -196,3 +196,65 @@ func TestTopologicalSort(t *testing.T) {
 		t.Errorf("last should be D, got %q", order[3])
 	}
 }
+
+func TestRollbackIncludesLateCommit(t *testing.T) {
+	started := make(chan struct{})
+	failure := errors.New("node failed")
+	undoFailure := errors.New("rollback failed")
+	a := &compensatableRunner{
+		runFn: func(ctx context.Context, _ *schema.RunRequest) (*schema.RunResponse, error) {
+			close(started)
+			<-ctx.Done()
+			return &schema.RunResponse{Usage: &schema.Usage{TotalTokens: 42}}, nil
+		},
+		compensateFn: func(context.Context, *schema.RunResponse) error { return undoFailure },
+	}
+	b := newMockRunner(func(context.Context, *schema.RunRequest) (*schema.RunResponse, error) {
+		<-started
+		return nil, failure
+	})
+	nodes := []Node{{ID: "a", Runner: a}, {ID: "b", Runner: b}, {ID: "join", Deps: []string{"a", "b"}, Runner: passthroughRunner()}}
+	r, err := RunDAG(t.Context(), nodes, makeReq("go"), WithCompensation(&CompensateConfig{}))
+	if !errors.Is(err, failure) || !errors.Is(err, undoFailure) {
+		t.Fatalf("lost failure: %v", err)
+	}
+	if r.NodeStatus["a"] != NodeDone || r.NodeStatus["join"] != NodePending || r.Usage == nil || r.Usage.TotalTokens != 42 {
+		t.Fatalf("late completion: %+v", r)
+	}
+}
+
+func TestRetryAfterCompensation(t *testing.T) {
+	for _, legacy := range []bool{true, false} {
+		var store CheckpointStore = NewInMemoryCheckpointStore()
+		if legacy {
+			store = struct{ CheckpointStore }{store}
+		}
+		balance, commits := 0, 0
+		first := newMockRunner(func(context.Context, *schema.RunRequest) (*schema.RunResponse, error) {
+			commits++
+			return &schema.RunResponse{}, nil
+		})
+		charge := &compensatableRunner{
+			runFn: func(context.Context, *schema.RunRequest) (*schema.RunResponse, error) {
+				balance++
+				return &schema.RunResponse{}, nil
+			},
+			compensateFn: func(context.Context, *schema.RunResponse) error { balance--; return nil },
+		}
+		nodes := []Node{
+			{ID: "first", Runner: first},
+			{ID: "charge", Deps: []string{"first"}, Runner: charge},
+			{ID: "end", Deps: []string{"charge"}, Runner: errorRunner(errors.New("retry"))},
+		}
+		opts := []DAGOption{WithCheckpointStore(store), WithCompensation(&CompensateConfig{})}
+		r, err := RunDAG(t.Context(), nodes, makeReq("go"), opts...)
+		if err == nil || balance != 0 || r.NodeStatus["charge"] != NodeCompensated {
+			t.Fatalf("rollback: %+v %v", r, err)
+		}
+		nodes[2].Runner = passthroughRunner()
+		_, err = RunDAG(t.Context(), nodes, makeReq("go"), opts...)
+		if err != nil || balance != 1 || commits != 1 {
+			t.Fatalf("legacy=%t balance=%d commits=%d err=%v", legacy, balance, commits, err)
+		}
+	}
+}

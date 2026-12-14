@@ -74,6 +74,9 @@ type DAGEventHandler interface {
 
 // DAGConfig holds configuration for DAG execution.
 type DAGConfig struct {
+	// ExecutionID selects a stable, workflow-specific checkpoint key per run.
+	// Nil retains the legacy session key.
+	ExecutionID        func(*schema.RunRequest) string
 	MaxConcurrency     int
 	ErrorStrategy      ErrorStrategy
 	EarlyExitFunc      func(nodeID string, resp *schema.RunResponse) bool
@@ -110,6 +113,11 @@ func WithEarlyExit(fn func(nodeID string, resp *schema.RunResponse) bool) DAGOpt
 // WithAggregator sets the aggregator for combining terminal node results.
 func WithAggregator(a Aggregator) DAGOption {
 	return func(c *DAGConfig) { c.Aggregator = a }
+}
+
+// WithExecutionID separates checkpoint identity from conversation identity.
+func WithExecutionID(key func(*schema.RunRequest) string) DAGOption {
+	return func(c *DAGConfig) { c.ExecutionID = key }
 }
 
 // WithCheckpointStore enables checkpoint-based save/resume.

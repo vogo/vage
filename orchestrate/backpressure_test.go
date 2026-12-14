@@ -56,12 +56,8 @@ func TestBackpressureController_AdditiveIncrease(t *testing.T) {
 		AdjustInterval:     1 * time.Millisecond,
 	})
 
-	// Acquire and release with low latency.
-	if err := bp.acquire(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	time.Sleep(2 * time.Millisecond)  // Ensure adjust interval passes.
-	bp.release(10 * time.Millisecond) // Low latency.
+	bp.observe(10 * time.Millisecond) // Low latency.
 
 	// Should have increased by 1.
 	if bp.currentConcurrency() != 3 {
@@ -78,11 +74,8 @@ func TestBackpressureController_MultiplicativeDecrease(t *testing.T) {
 		AdjustInterval:     1 * time.Millisecond,
 	})
 
-	if err := bp.acquire(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	time.Sleep(2 * time.Millisecond)
-	bp.release(100 * time.Millisecond) // High latency, above threshold.
+	bp.observe(100 * time.Millisecond) // High latency, above threshold.
 
 	// Should have halved: 8 / 2 = 4.
 	if bp.currentConcurrency() != 4 {
@@ -99,17 +92,11 @@ func TestBackpressureController_MaxConcurrency(t *testing.T) {
 		AdjustInterval:     1 * time.Millisecond,
 	})
 
-	if err := bp.acquire(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	time.Sleep(2 * time.Millisecond)
-	bp.release(10 * time.Millisecond) // Low latency, increase to 10.
+	bp.observe(10 * time.Millisecond) // Low latency, increase to 10.
 
-	if err := bp.acquire(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	time.Sleep(2 * time.Millisecond)
-	bp.release(10 * time.Millisecond) // Low latency, should cap at 10.
+	bp.observe(10 * time.Millisecond) // Low latency, should cap at 10.
 
 	if bp.currentConcurrency() > 10 {
 		t.Errorf("concurrency should not exceed max, got %d", bp.currentConcurrency())
@@ -125,11 +112,8 @@ func TestBackpressureController_MinConcurrency(t *testing.T) {
 		AdjustInterval:     1 * time.Millisecond,
 	})
 
-	if err := bp.acquire(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	time.Sleep(2 * time.Millisecond)
-	bp.release(100 * time.Millisecond) // High latency, try to decrease.
+	bp.observe(100 * time.Millisecond) // High latency, try to decrease.
 
 	// 2 / 2 = 1, but min is 2.
 	if bp.currentConcurrency() < 2 {

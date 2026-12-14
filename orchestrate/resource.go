@@ -19,7 +19,7 @@ package orchestrate
 
 import (
 	"context"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 )
@@ -28,7 +28,7 @@ import (
 type tokenBucket struct {
 	mu       sync.Mutex
 	rate     float64   // tokens per second
-	capacity float64   // max tokens (burst size = rate)
+	capacity float64   // At least one request must fit even below 1 QPS.
 	tokens   float64   // current tokens
 	lastTime time.Time // last refill time
 }
@@ -36,8 +36,8 @@ type tokenBucket struct {
 func newTokenBucket(ratePerSecond float64) *tokenBucket {
 	return &tokenBucket{
 		rate:     ratePerSecond,
-		capacity: ratePerSecond, // burst = rate
-		tokens:   ratePerSecond, // start full
+		capacity: max(1.0, ratePerSecond),
+		tokens:   max(1.0, ratePerSecond),
 		lastTime: time.Now(),
 	}
 }
@@ -106,23 +106,23 @@ func (rm *resourceManager) acquire(ctx context.Context, tags []string) error {
 	}
 
 	// Sort tags to ensure consistent acquisition order and prevent deadlocks.
-	sorted := make([]string, len(tags))
-	copy(sorted, tags)
-	sort.Strings(sorted)
+	sorted := tags
+	if !slices.IsSorted(tags) {
+		sorted = slices.Clone(tags)
+		slices.Sort(sorted)
+	}
 
 	// Acquire concurrency slots.
-	acquired := make([]string, 0, len(sorted))
-	for _, tag := range sorted {
+	for i, tag := range sorted {
 		sem, ok := rm.concurrencySems[tag]
 		if !ok {
 			continue
 		}
 		select {
 		case sem <- struct{}{}:
-			acquired = append(acquired, tag)
 		case <-ctx.Done():
 			// Release any acquired slots.
-			rm.releaseConcurrency(acquired)
+			rm.releaseConcurrency(sorted[:i])
 			return ctx.Err()
 		}
 	}
@@ -134,7 +134,7 @@ func (rm *resourceManager) acquire(ctx context.Context, tags []string) error {
 			continue
 		}
 		if err := rl.wait(ctx); err != nil {
-			rm.releaseConcurrency(acquired)
+			rm.releaseConcurrency(sorted)
 			return err
 		}
 	}

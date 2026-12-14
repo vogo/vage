@@ -343,3 +343,21 @@ func TestDAG_InterruptedNode_ForwardRecoveryDoesNotRerun(t *testing.T) {
 		t.Error("suspended response leaked into NodeResults")
 	}
 }
+
+func TestForwardRecoveryPreservesSuspension(t *testing.T) {
+	original := errors.New("first attempt")
+	calls := 0
+	runner := newMockRunner(func(context.Context, *schema.RunRequest) (*schema.RunResponse, error) {
+		calls++
+		if calls == 1 {
+			return nil, original
+		}
+		return suspendedResponse(), nil
+	})
+	_, err := RunDAG(t.Context(), []Node{{ID: "a", Runner: runner}}, makeReq("go"),
+		WithCompensation(&CompensateConfig{Strategy: ForwardRecovery, MaxRetries: 3}))
+	assertInterruptedErr(t, err)
+	if !errors.Is(err, original) || calls != 2 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+}

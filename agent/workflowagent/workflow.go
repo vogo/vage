@@ -39,10 +39,9 @@ const (
 type Agent struct {
 	agent.Base
 	mode     workflowMode
-	steps    []agent.Agent         // sequence mode
-	dagCfg   orchestrate.DAGConfig // DAG mode
-	dagNodes []orchestrate.Node    // DAG mode
-	loopNode orchestrate.LoopNode  // loop mode
+	steps    []agent.Agent // sequence mode
+	dag      *orchestrate.CompiledDAG
+	loopNode orchestrate.LoopNode // loop mode
 }
 
 var (
@@ -63,15 +62,11 @@ func New(cfg agent.Config, steps ...agent.Agent) *Agent {
 // It validates the DAG structure at construction time and returns an error
 // if the nodes contain duplicate IDs, missing dependencies, cycles, or disconnected subgraphs.
 func NewDAG(cfg agent.Config, dagCfg orchestrate.DAGConfig, nodes []orchestrate.Node) (*Agent, error) {
-	if err := orchestrate.ValidateDAG(nodes); err != nil {
+	dag, err := orchestrate.CompileDAG(dagCfg, nodes)
+	if err != nil {
 		return nil, err
 	}
-	return &Agent{
-		Base:     agent.NewBase(cfg),
-		mode:     modeDAG,
-		dagCfg:   dagCfg,
-		dagNodes: nodes,
-	}, nil
+	return &Agent{Base: agent.NewBase(cfg), mode: modeDAG, dag: dag}, nil
 }
 
 // NewDAGWithEdges creates a DAG workflow using separate node and edge definitions.
@@ -80,12 +75,7 @@ func NewDAGWithEdges(cfg agent.Config, dagCfg orchestrate.DAGConfig, nodes []orc
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{
-		Base:     agent.NewBase(cfg),
-		mode:     modeDAG,
-		dagCfg:   dagCfg,
-		dagNodes: dagNodes,
-	}, nil
+	return NewDAG(cfg, dagCfg, dagNodes)
 }
 
 // NewLoop creates a loop workflow.
@@ -195,20 +185,23 @@ func (a *Agent) runSequence(ctx context.Context, req *schema.RunRequest) (*schem
 }
 
 func (a *Agent) runDAG(ctx context.Context, req *schema.RunRequest) (*schema.RunResponse, error) {
-	dagResult, err := orchestrate.ExecuteDAG(ctx, a.dagCfg, a.dagNodes, req)
+	dagResult, err := a.dag.Execute(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 
-	resp := dagResult.FinalOutput
-	if resp == nil {
-		resp = &schema.RunResponse{Messages: req.Messages, SessionID: req.SessionID}
+	// An aggregator may return a checkpoint-owned response.
+	var resp schema.RunResponse
+	if dagResult.FinalOutput != nil {
+		resp = *dagResult.FinalOutput
+	} else {
+		resp.Messages = req.Messages
 	}
 	resp.SessionID = req.SessionID
 	if dagResult.Usage != nil {
 		resp.Usage = dagResult.Usage
 	}
-	return resp, nil
+	return &resp, nil
 }
 
 func (a *Agent) runLoop(ctx context.Context, req *schema.RunRequest) (*schema.RunResponse, error) {

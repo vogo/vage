@@ -178,3 +178,16 @@ func TestDAG_CheckpointSave(t *testing.T) {
 		t.Error("checkpoint for B missing")
 	}
 }
+
+func TestReplayMissingCommitNeverRuns(t *testing.T) {
+	called := false
+	runner := newMockRunner(func(context.Context, *schema.RunRequest) (*schema.RunResponse, error) {
+		called = true
+		return &schema.RunResponse{}, nil
+	})
+	_, err := RunDAG(t.Context(), []Node{{ID: "a", Runner: runner}}, makeReq("go"),
+		WithCheckpointStore(NewInMemoryCheckpointStore()), WithReplayMode())
+	if err == nil || called {
+		t.Fatalf("missing commit: called=%t err=%v", called, err)
+	}
+}

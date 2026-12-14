@@ -69,6 +69,7 @@ func (a *Agent) saveIterationCheckpoint(
 		Messages:        cloneMessagesForCheckpoint(messages),
 		SessionMsgCount: rc.br.sessionMsgCount,
 		Usage:           rc.totalUsage,
+		Budget:          &checkpoint.TokenBudget{Limit: rc.tracker.Budget(), Consumed: rc.tracker.Consumed()},
 		Estimated:       rc.estimated,
 	}
 	if final {
@@ -172,12 +173,18 @@ func (a *Agent) Resume(ctx context.Context, sessionID string) (*schema.RunRespon
 	}
 
 	p := a.resolveRunParams(nil)
+	// Older snapshots only recorded provider usage.
+	consumed := cp.Usage.TotalTokens
+	if cp.Budget != nil {
+		p.runTokenBudget = cp.Budget.Limit
+		consumed = cp.Budget.Consumed
+	}
 	agentID := a.ID()
 
 	rc := &runContext{
 		sessionID:  effectiveSessionID,
 		start:      time.Now(),
-		tracker:    newBudgetTracker(p.runTokenBudget),
+		tracker:    newBudgetTrackerAt(p.runTokenBudget, consumed),
 		totalUsage: cp.Usage,
 		estimated:  cp.Estimated,
 		br: buildResult{

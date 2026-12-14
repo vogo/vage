@@ -170,3 +170,28 @@ func TestDAG_ResourceLimits(t *testing.T) {
 		t.Errorf("max concurrent GPU = %d, want <= 1", maxConcurrentGPU.Load())
 	}
 }
+
+func TestFractionalRateAllowsOneRequest(t *testing.T) {
+	bucket := newTokenBucket(0.5)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := bucket.wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if bucket.wait(ctx) == nil {
+		t.Fatal("fractional rate allowed a second burst token")
+	}
+}
+
+func TestCompileRejectsInvalidResourceLimits(t *testing.T) {
+	for _, cfg := range []DAGConfig{
+		{ResourceLimits: map[string]int{"x": 0}},
+		{ResourceLimits: map[string]int{"x": -1}},
+		{ResourceRateLimits: map[string]float64{"x": 0}},
+	} {
+		if _, err := CompileDAG(cfg, []Node{{ID: "a", Runner: passthroughRunner()}}); err == nil {
+			t.Fatalf("invalid config accepted: %+v", cfg)
+		}
+	}
+}

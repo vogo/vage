@@ -106,7 +106,7 @@ func executeBackwardCompensation(ctx context.Context, cfg *CompensateConfig,
 	}
 
 	if len(compensationErrors) > 0 {
-		return fmt.Errorf("orchestrate: compensation errors: %v", compensationErrors)
+		return fmt.Errorf("orchestrate: compensation errors: %w", errors.Join(compensationErrors...))
 	}
 	return nil
 }

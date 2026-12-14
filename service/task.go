@@ -97,7 +97,7 @@ func (s *TaskStore) Create(agentID string, cancel context.CancelFunc) (*Task, er
 
 	s.tasks[id] = t
 
-	return t, nil
+	return t.snapshot(), nil
 }
 
 // evictOneLocked removes the oldest completed or failed task. Must be called with mu held.
@@ -134,72 +134,69 @@ func (s *TaskStore) Get(id string) (*Task, bool) {
 		return nil, false
 	}
 
-	// Return a copy to avoid data races.
+	return t.snapshot(), true
+}
+
+func (t *Task) snapshot() *Task {
 	cp := *t
 	cp.cancel = nil
-
-	return &cp, true
+	return &cp
 }
 
-// UpdateStatus updates the status of a task.
+// UpdateStatus leaves terminal states unchanged.
 func (s *TaskStore) UpdateStatus(id string, status TaskStatus) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if t, ok := s.tasks[id]; ok {
-		t.Status = status
-		t.UpdatedAt = time.Now()
-	}
+	s.transition(id, status, nil, nil)
 }
 
-// SetResult sets the response or error on a completed/failed task.
+// SetResult publishes the outcome only while the task is active.
 func (s *TaskStore) SetResult(id string, resp *schema.RunResponse, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	t, ok := s.tasks[id]
-	if !ok {
-		return
-	}
-
-	// Do not overwrite a cancelled task.
-	if t.Status == TaskStatusCancelled {
-		return
-	}
-
-	t.UpdatedAt = time.Now()
-
 	if err != nil {
-		t.Status = TaskStatusFailed
-		t.Error = err.Error()
-	} else {
-		t.Status = TaskStatusCompleted
-		t.Response = resp
+		s.transition(id, TaskStatusFailed, nil, err)
+		return
 	}
+	s.transition(id, TaskStatusCompleted, resp, nil)
 }
 
 // Cancel cancels a running or pending task.
 func (s *TaskStore) Cancel(id string) bool {
+	return s.transition(id, TaskStatusCancelled, nil, nil)
+}
+
+// The worker must win the pending-to-running transition before dispatch.
+func (s *TaskStore) start(id string) bool {
+	return s.transition(id, TaskStatusRunning, nil, nil)
+}
+
+func (s *TaskStore) transition(id string, status TaskStatus, resp *schema.RunResponse, err error) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	t, ok := s.tasks[id]
-	if !ok {
+	t := s.tasks[id]
+	if t == nil || !t.canTransition(status) {
+		s.mu.Unlock()
 		return false
 	}
-
-	if t.Status != TaskStatusPending && t.Status != TaskStatusRunning {
-		return false
-	}
-
-	t.Status = TaskStatusCancelled
+	t.Status = status
 	t.UpdatedAt = time.Now()
-
-	if t.cancel != nil {
-		t.cancel()
+	t.Response = resp
+	if err != nil {
+		t.Error = err.Error()
 	}
-
+	cancel := t.cancel
+	s.mu.Unlock()
+	if status == TaskStatusCancelled && cancel != nil {
+		cancel()
+	}
 	return true
+}
+
+func (t *Task) canTransition(next TaskStatus) bool {
+	switch next {
+	case TaskStatusRunning:
+		return t.Status == TaskStatusPending
+	case TaskStatusCompleted, TaskStatusFailed, TaskStatusCancelled:
+		return t.Status == TaskStatusPending || t.Status == TaskStatusRunning
+	default:
+		return false
+	}
 }
 
 func generateTaskID() string {

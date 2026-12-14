@@ -18,8 +18,6 @@
 package orchestrate
 
 import (
-	"context"
-	"sync"
 	"time"
 )
 
@@ -35,12 +33,10 @@ type BackpressureConfig struct {
 // backpressureController implements adaptive concurrency control using AIMD
 // (Additive Increase, Multiplicative Decrease).
 type backpressureController struct {
-	mu             sync.Mutex
 	cfg            BackpressureConfig
 	concurrency    int
-	active         int
-	waiters        []chan struct{}
-	latencies      []time.Duration
+	total          time.Duration
+	samples        int
 	lastAdjustTime time.Time
 }
 
@@ -72,80 +68,16 @@ func newBackpressureController(cfg *BackpressureConfig) *backpressureController 
 	}
 }
 
-// acquire blocks until a concurrency slot is available or ctx is cancelled.
-func (bp *backpressureController) acquire(ctx context.Context) error {
-	bp.mu.Lock()
-	if bp.active < bp.concurrency {
-		bp.active++
-		bp.mu.Unlock()
-		return nil
-	}
-	// Need to wait.
-	ch := make(chan struct{}, 1)
-	bp.waiters = append(bp.waiters, ch)
-	bp.mu.Unlock()
-
-	select {
-	case <-ch:
-		return nil
-	case <-ctx.Done():
-		// Remove ourselves from waiters.
-		bp.mu.Lock()
-		for i, w := range bp.waiters {
-			if w == ch {
-				bp.waiters = append(bp.waiters[:i], bp.waiters[i+1:]...)
-				break
-			}
-		}
-		bp.mu.Unlock()
-		return ctx.Err()
-	}
-}
-
-// release releases a slot and records the latency for adaptive adjustment.
-func (bp *backpressureController) release(latency time.Duration) {
-	bp.mu.Lock()
-	defer bp.mu.Unlock()
-
-	bp.latencies = append(bp.latencies, latency)
-	bp.maybeAdjust()
-
-	// Wake a waiter if available and under concurrency limit.
-	if len(bp.waiters) > 0 && bp.active <= bp.concurrency {
-		w := bp.waiters[0]
-		bp.waiters = bp.waiters[1:]
-		w <- struct{}{}
-		// active count stays the same (transferred to waiter).
-	} else {
-		bp.active--
-		// Check again if we can wake a waiter after decrementing.
-		if len(bp.waiters) > 0 && bp.active < bp.concurrency {
-			w := bp.waiters[0]
-			bp.waiters = bp.waiters[1:]
-			bp.active++
-			w <- struct{}{}
-		}
-	}
-}
-
-// maybeAdjust checks if enough time has passed and adjusts concurrency.
-// Caller must hold bp.mu.
-func (bp *backpressureController) maybeAdjust() {
+// observe is called by the scheduler before admitting more work.
+func (bp *backpressureController) observe(latency time.Duration) {
+	bp.total += latency
+	bp.samples++
 	if time.Since(bp.lastAdjustTime) < bp.cfg.AdjustInterval {
 		return
 	}
-	if len(bp.latencies) == 0 {
-		return
-	}
-
-	var total time.Duration
-	for _, l := range bp.latencies {
-		total += l
-	}
-	avgLatency := total / time.Duration(len(bp.latencies))
-	bp.latencies = bp.latencies[:0]
+	avgLatency := bp.total / time.Duration(bp.samples)
+	bp.total, bp.samples = 0, 0
 	bp.lastAdjustTime = time.Now()
-
 	if avgLatency > bp.cfg.LatencyThreshold {
 		// Multiplicative decrease: halve concurrency.
 		bp.concurrency = max(bp.concurrency/2, bp.cfg.MinConcurrency)
@@ -157,7 +89,5 @@ func (bp *backpressureController) maybeAdjust() {
 
 // currentConcurrency returns the current concurrency limit.
 func (bp *backpressureController) currentConcurrency() int {
-	bp.mu.Lock()
-	defer bp.mu.Unlock()
 	return bp.concurrency
 }

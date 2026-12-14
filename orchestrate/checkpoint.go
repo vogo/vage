@@ -19,6 +19,8 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"sync"
 
@@ -86,4 +88,99 @@ func (s *InMemoryCheckpointStore) Clear(_ context.Context, dagID string) error {
 	defer s.mu.Unlock()
 	delete(s.data, dagID)
 	return nil
+}
+
+// CheckpointInvalidator lets stores remove rolled-back commits atomically
+// without rewriting unrelated successes.
+type CheckpointInvalidator interface {
+	Invalidate(ctx context.Context, dagID string, nodeIDs []string) error
+}
+
+func (s *InMemoryCheckpointStore) Invalidate(_ context.Context, dagID string, nodeIDs []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range nodeIDs {
+		delete(s.data[dagID], id)
+	}
+	return nil
+}
+
+func (de *dagExecutor) restore() error {
+	for _, n := range de.nodes {
+		de.result.NodeStatus[n.ID] = NodePending
+	}
+	store := de.cfg.CheckpointStore
+	if store == nil {
+		return nil
+	}
+	de.executionID = de.req.SessionID
+	if key := de.cfg.ExecutionID; key != nil {
+		de.executionID = key(de.req)
+		if de.executionID == "" {
+			return errors.New("orchestrate: empty checkpoint execution ID")
+		}
+	}
+	saved, err := store.LoadAll(de.ctx, de.executionID)
+	if err != nil {
+		return fmt.Errorf("orchestrate: failed to load checkpoints: %w", err)
+	}
+	for id, resp := range saved {
+		if de.nodeMap[id] == nil || resp == nil {
+			continue
+		}
+		de.result.NodeResults[id] = resp
+		de.result.NodeStatus[id] = NodeDone
+		for _, child := range de.downstream[id] {
+			de.inDegree[child]--
+		}
+	}
+	return nil
+}
+
+func (de *dagExecutor) saveCheckpoint(id string, resp *schema.RunResponse) {
+	if store := de.cfg.CheckpointStore; store != nil {
+		if err := store.Save(de.parentCtx, de.executionID, id, resp); err != nil && de.cfg.EventHandler != nil {
+			de.cfg.EventHandler.OnCheckpointError(id, err)
+		}
+	}
+}
+
+// A stale success after rollback would make a retry silently skip work.
+// Cleanup failure must be visible alongside the original execution error.
+func (de *dagExecutor) invalidateCompensated() error {
+	store := de.cfg.CheckpointStore
+	if store == nil {
+		return nil
+	}
+	var ids []string
+	for _, n := range de.nodes {
+		if de.result.NodeStatus[n.ID] == NodeCompensated {
+			ids = append(ids, n.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	ctx := de.parentCtx
+	if inv, ok := store.(CheckpointInvalidator); ok {
+		return inv.Invalidate(ctx, de.executionID, ids)
+	}
+	// Legacy stores can only replace a whole execution. Preserve commits
+	// that did not participate in rollback.
+	saved, err := store.LoadAll(ctx, de.executionID)
+	if err != nil {
+		return err
+	}
+	if err := store.Clear(ctx, de.executionID); err != nil {
+		return err
+	}
+	var errs []error
+	for id, resp := range saved {
+		if de.result.NodeStatus[id] != NodeCompensated {
+			if err := store.Save(ctx, de.executionID, id, resp); err != nil {
+				errs = append(errs, fmt.Errorf("restore %q: %w", id, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

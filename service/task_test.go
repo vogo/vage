@@ -167,3 +167,20 @@ func TestTaskStore_MaxTasksNoEviction(t *testing.T) {
 		t.Fatalf("expected ErrTooManyTasks, got: %v", err)
 	}
 }
+
+func TestCancelledPendingTaskCannotStart(t *testing.T) {
+	s := NewTaskStore(1)
+	task, err := s.Create("a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Cancel(task.ID) || s.start(task.ID) {
+		t.Fatal("cancelled task admitted")
+	}
+	s.UpdateStatus(task.ID, TaskStatusRunning)
+	s.SetResult(task.ID, nil, errors.New("late result"))
+	got, _ := s.Get(task.ID)
+	if got.Status != TaskStatusCancelled || got.Error != "" {
+		t.Fatalf("cancel overwritten: %+v", got)
+	}
+}

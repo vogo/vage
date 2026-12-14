@@ -232,7 +232,9 @@ func (s *Service) handleAsync(w http.ResponseWriter, r *http.Request) {
 	// Run agent in background with a cancellable context.
 	go func() {
 		defer cancel()
-		s.tasks.UpdateStatus(task.ID, TaskStatusRunning)
+		if !s.tasks.start(task.ID) {
+			return
+		}
 		resp, err := a.Run(ctx, &req)
 		s.tasks.SetResult(task.ID, resp, err)
 	}()

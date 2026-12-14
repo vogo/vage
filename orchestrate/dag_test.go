@@ -20,6 +20,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -825,4 +826,107 @@ func TestBuildDAG_DisconnectedNodeDetection(t *testing.T) {
 	if !strings.Contains(err.Error(), "disconnected") {
 		t.Errorf("error should mention disconnected: %v", err)
 	}
+}
+
+func TestConcurrentDAGExecutionsOwnTopology(t *testing.T) {
+	nodes := []Node{{ID: "a", Runner: passthroughRunner()}, {ID: "b", Deps: []string{"a"}, Runner: appendRunner("-b")}}
+	cfg := DAGConfig{PriorityScheduling: true, CriticalPathAuto: true}
+	graph, err := CompileDAG(cfg, nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := ExecuteDAG(t.Context(), cfg, nodes, makeReq("go")); err != nil {
+				t.Error(err)
+			}
+			if _, err := graph.Execute(t.Context(), makeReq("go")); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if nodes[0].Priority != 0 {
+		t.Fatal("modified caller priority")
+	}
+	nodes[1].Deps[0] = "other"
+	nodes[1].Runner = errorRunner(errors.New("replaced"))
+	r, err := graph.Execute(t.Context(), makeReq("go"))
+	if err != nil || r.FinalOutput.Messages[0].Text() != "go-b" {
+		t.Fatalf("topology was not frozen: %+v %v", r, err)
+	}
+}
+
+func TestExecutionIDSeparatesRuns(t *testing.T) {
+	store := NewInMemoryCheckpointStore()
+	cfg := DAGConfig{CheckpointStore: store, ExecutionID: func(req *schema.RunRequest) string {
+		return req.Metadata["run"].(string)
+	}}
+	graph, err := CompileDAG(cfg, []Node{{ID: "a", Runner: passthroughRunner()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ id, input, want string }{{"wf/1", "one", "one"}, {"wf/2", "two", "two"}, {"wf/1", "ignored", "one"}} {
+		req := makeReq(tc.input)
+		req.Metadata = map[string]any{"run": tc.id}
+		r, err := graph.Execute(t.Context(), req)
+		if err != nil || r.FinalOutput.Messages[0].Text() != tc.want {
+			t.Fatalf("execution %s: %+v %v", tc.id, r, err)
+		}
+	}
+}
+
+func TestAdmissionPrecedesInputMapping(t *testing.T) {
+	for _, cfg := range []DAGConfig{
+		{MaxConcurrency: 1},
+		{MaxConcurrency: 1, PriorityScheduling: true},
+		{BackpressureCfg: &BackpressureConfig{InitialConcurrency: 1}},
+	} {
+		var completed atomic.Bool
+		a := newMockRunner(func(context.Context, *schema.RunRequest) (*schema.RunResponse, error) {
+			completed.Store(true)
+			return &schema.RunResponse{}, nil
+		})
+		nodes := []Node{
+			{ID: "a", Runner: a},
+			{ID: "b", Runner: passthroughRunner(), InputMapper: func(map[string]*schema.RunResponse) (*schema.RunRequest, error) {
+				if !completed.Load() {
+					return nil, errors.New("mapped before admission")
+				}
+				return makeReq("b"), nil
+			}},
+			{ID: "join", Deps: []string{"a", "b"}, Runner: passthroughRunner()},
+		}
+		if _, err := ExecuteDAG(t.Context(), cfg, nodes, makeReq("go")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkWideDAG(b *testing.B) {
+	nodes := []Node{{ID: "root", Runner: passthroughRunner()}}
+	for i := range 256 {
+		nodes = append(nodes, Node{ID: strconv.Itoa(i), Runner: passthroughRunner(), Deps: []string{"root"}})
+	}
+	cfg := DAGConfig{MaxConcurrency: 8}
+	req := makeReq("go")
+	graph, err := CompileDAG(cfg, nodes)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("one-shot", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := ExecuteDAG(b.Context(), cfg, nodes, req); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("compiled", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := graph.Execute(b.Context(), req); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

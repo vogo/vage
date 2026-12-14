@@ -41,11 +41,11 @@
 | SVC-4 | **向量接口最小化**:`vector` 只暴露最小接口,使多种后端可无扭曲实现;后端缺省时召回类功能可降级。 |
 | SVC-6 | **嵌入厂商可换而不外溢**:召回链路只认 `Embedder`,换厂商不改调用方;厂商专属参数只在对应 provider 包暴露,不做跨厂商有损归一。 |
 | SVC-7 | **嵌入配置显式**:provider 必须显式指定,构造期校验且不发网络请求;框架不读环境变量、不猜默认厂商、不为 Voyage 内置默认模型。 |
-| SVC-5 | **异步任务可查询**:异步执行返回可查询的任务标识,状态经 TaskStore 保存。 |
+| SVC-5 | **Asynchronous lifecycle.** Tasks remain queryable by ID until eviction. A pending cancellation prevents dispatch. A running cancellation signals the worker. Completion, failure and cancellation are terminal, so late results cannot change the outcome. |
 
 ## 状态与转换
 
-异步任务状态机:提交 → 运行 → (完成 | 失败),状态由 TaskStore 持有、经 HTTP 查询。流式执行随 `schema.RunStream` 推进,以 EOF 结束。
+Tasks move from pending to running and then to completed or failed. Cancellation can win from either pending or running. Stream execution ends at EOF.
 
 ## 领域事件
 

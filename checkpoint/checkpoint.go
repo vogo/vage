@@ -40,6 +40,12 @@ import (
 	"github.com/vogo/largemodel/schema"
 )
 
+// TokenBudget includes estimates charged when a stream omitted usage.
+type TokenBudget struct {
+	Limit    int `json:"limit"`
+	Consumed int `json:"consumed"`
+}
+
 // Checkpoint is a complete, restorable snapshot of one ReAct iteration.
 //
 // Invariants enforced by TaskAgent integration:
@@ -65,6 +71,7 @@ type Checkpoint struct {
 	Messages        []schema.Message `json:"messages"`
 	SessionMsgCount int              `json:"session_msg_count"`
 	Usage           schema.Usage     `json:"usage"`
+	Budget          *TokenBudget     `json:"budget,omitempty"`
 	Estimated       bool             `json:"estimated,omitempty"`
 
 	// Audit.
@@ -134,6 +141,10 @@ func cloneCheckpoint(cp *Checkpoint) *Checkpoint {
 		return nil
 	}
 	out := *cp
+	if cp.Budget != nil {
+		budget := *cp.Budget
+		out.Budget = &budget
+	}
 	out.Messages = cloneMessages(cp.Messages)
 	return &out
 }
