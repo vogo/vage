@@ -353,10 +353,9 @@ func (m *streamMode) executeTurn(rc *runContext, chatReq *largemodel.Request) (s
 			return schema.Message{}, "", fmt.Errorf("vage: stream recv: %w", recvErr)
 		}
 
-		// Emit text delta if present.
+		// Charge deltas, never the growing accumulated turn.
+		streamBytes += generatedBytes(chunk)
 		if text := chunk.TextDelta; text != "" {
-			streamBytes += len(text)
-
 			if err := m.send(schema.NewEvent(schema.EventTextDelta, m.agentID, rc.sessionID, schema.TextDeltaData{Delta: text})); err != nil {
 				_ = stream.Close()
 				return schema.Message{}, "", err
@@ -386,13 +385,8 @@ func (m *streamMode) executeTurn(rc *runContext, chatReq *largemodel.Request) (s
 			Stream:           true,
 		}))
 	} else {
-		// Estimate token usage from stream bytes (4 bytes per token heuristic).
-		estimatedTokens := (streamBytes + 3) / 4
-		if estimatedTokens < 1 && streamBytes > 0 {
-			estimatedTokens = 1
-		}
-
-		rc.tracker.Add(estimatedTokens)
+		rc.estimated = true
+		rc.tracker.Add((streamBytes + 3) / 4)
 	}
 
 	return acc.AssistantMessage(m.a.Protocol()), acc.FinishReason(), nil

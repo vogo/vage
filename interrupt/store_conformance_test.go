@@ -34,6 +34,35 @@ import (
 func runStoreContract(t *testing.T, name string, factory func(t *testing.T) Store) {
 	t.Helper()
 
+	t.Run(name+"/successor_lookup", func(t *testing.T) {
+		store := factory(t)
+		ctx := t.Context()
+		for _, session := range []string{"other", "s"} {
+			rec := newTestRecord(session, []string{"call-1"})
+			rec.Supersedes = "old"
+			if err := store.Create(ctx, rec); err != nil {
+				t.Fatal(err)
+			}
+			if session == "other" {
+				continue
+			}
+			for _, s := range []Store{store, struct{ Store }{store}} {
+				got, err := FindSuccessor(ctx, s, "s", "old")
+				if err != nil || got == nil || got.ID != rec.ID || got.Pending[0] != "call-1" {
+					t.Fatalf("successor=%+v err=%v", got, err)
+				}
+				got.Pending[0] = "changed"
+			}
+			if err := store.Delete(ctx, rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			got, err := FindSuccessor(ctx, store, "s", "old")
+			if err != nil || got != nil {
+				t.Fatalf("stale successor=%+v err=%v", got, err)
+			}
+		}
+	})
+
 	t.Run(name+"/create_assigns_identity_and_pending_status", func(t *testing.T) {
 		s := factory(t)
 		ctx := context.Background()

@@ -28,6 +28,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	largemodel "github.com/vogo/largemodel/model"
 	"github.com/vogo/largemodel/schema"
@@ -37,6 +38,7 @@ import (
 	"github.com/vogo/vage/interrupt"
 	"github.com/vogo/vage/memory"
 	"github.com/vogo/vage/tool"
+	"github.com/vogo/vage/tool/agenttool"
 )
 
 // makeMultiToolCallResponse builds a scripted response requesting several
@@ -1849,4 +1851,77 @@ func lastIndexOf(list []string, want string) int {
 		}
 	}
 	return -1
+}
+
+func TestApprovalIsLocalToDelegatingAgent(t *testing.T) {
+	childReg := tool.NewRegistry()
+	ran, approved := false, false
+	if err := childReg.Register(schema.ToolDef{Name: "record"}, func(ctx context.Context, _, _ string) (schema.ToolResult, error) {
+		ran = true
+		approved = interrupt.IsApprovedCall(ctx, interrupt.ExecutingCallID(ctx))
+		return schema.TextResult("", "done"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	child := taskagent.New(agent.Config{ID: "child", Name: "child"},
+		taskagent.WithCaller(newMock(makeToolCallResponse("same", "record", "{}", 1), makeStopResponse("done", 1))),
+		taskagent.WithToolRegistry(childReg))
+	reg := tool.NewRegistry()
+	if err := agenttool.Register(reg, child); err != nil {
+		t.Fatal(err)
+	}
+	decisions := 0
+	hooks := hook.NewManager()
+	hooks.Register(hook.NewHookFunc(func(context.Context, schema.Event) error { decisions++; return nil }, schema.EventInterruptDecisionStored))
+	a := taskagent.New(agent.Config{ID: "parent"}, taskagent.WithHookManager(hooks),
+		taskagent.WithCaller(newMock(makeToolCallResponse("same", "child", `{"input":"go"}`, 1), makeStopResponse("done", 1))),
+		taskagent.WithToolRegistry(reg), taskagent.WithInterruptStore(interrupt.NewMapStore()), taskagent.WithInterruptToolNames("child"))
+	first, err := a.Run(t.Context(), &schema.RunRequest{SessionID: "s", Messages: []schema.Message{schema.NewUserMessage(schema.ProtocolOpenAIChat, "go")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.ResumeWithDecisions(t.Context(), first.Interrupt.InterruptID, interrupt.Decision{ToolCallID: "same", Execute: true})
+	if err != nil || !ran || approved || decisions != 1 {
+		t.Fatalf("err=%v ran=%t approved=%t decisions=%d", err, ran, approved, decisions)
+	}
+}
+
+type interruptedLeaseStore struct {
+	interrupt.Store
+	successor string
+}
+
+func (s *interruptedLeaseStore) AcquireLease(ctx context.Context, id, owner string, ttl time.Duration) (*interrupt.Record, error) {
+	// Simulate a competitor creating a successor and losing its lease
+	// before it can mark the predecessor complete. No sleeps or polling.
+	old, err := s.Store.AcquireLease(ctx, id, "competitor", 0)
+	if err != nil {
+		return nil, err
+	}
+	next := &interrupt.Record{AgentID: old.AgentID, SessionID: old.SessionID, Protocol: old.Protocol, ToolCalls: old.ToolCalls, Pending: old.Pending, Supersedes: id}
+	if err := s.Create(ctx, next); err != nil {
+		return nil, err
+	}
+	s.successor = next.ID
+	return s.Store.AcquireLease(ctx, id, owner, ttl)
+}
+
+func TestResumeRechecksSuccessorInsideLease(t *testing.T) {
+	s := &interruptedLeaseStore{Store: interrupt.NewMapStore()}
+	var runs atomic.Int32
+	a := taskagent.New(agent.Config{ID: "agent"}, taskagent.WithInterruptStore(s), taskagent.WithInterruptToolNames("ask_user"),
+		taskagent.WithToolRegistry(askUserReg(&runs)), taskagent.WithCaller(newMock(makeToolCallResponse("id", "ask_user", "{}", 1), makeStopResponse("unexpected", 1))))
+	first, err := a.Run(t.Context(), &schema.RunRequest{SessionID: "s", Messages: []schema.Message{schema.NewUserMessage(schema.ProtocolOpenAIChat, "go")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := first.Interrupt.InterruptID
+	next, err := a.ResumeWithDecisions(t.Context(), id, interrupt.Decision{ToolCallID: "id", Execute: true})
+	if err != nil || next.Interrupt == nil || next.Interrupt.InterruptID != s.successor || runs.Load() != 0 {
+		t.Fatalf("next=%+v err=%v runs=%d", next, err, runs.Load())
+	}
+	old, err := s.Get(t.Context(), id)
+	if err != nil || old.Status != interrupt.StatusCompleted {
+		t.Fatalf("old=%+v err=%v", old, err)
+	}
 }

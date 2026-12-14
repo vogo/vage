@@ -90,3 +90,12 @@ func TestExecutingCall_RoundTrip(t *testing.T) {
 		t.Fatalf("child ExecutingCallID = %q, want call-2", got)
 	}
 }
+
+func TestWithoutApprovalKeepsCancellation(t *testing.T) {
+	parent, cancel := context.WithCancel(t.Context())
+	ctx := WithoutApproval(WithExecutingCall(WithApprovedCalls(parent, []string{"x"}), "x"))
+	cancel()
+	if ctx.Err() == nil || ExecutingCallID(ctx) != "" || IsApprovedCall(ctx, "x") {
+		t.Fatal("scope did not preserve cancellation and isolate approvals")
+	}
+}

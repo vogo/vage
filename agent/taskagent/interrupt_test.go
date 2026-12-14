@@ -164,3 +164,24 @@ func TestValidatePendingSubset(t *testing.T) {
 		t.Errorf("empty pending id err = %v, want ErrInvalidArgument", err)
 	}
 }
+
+func TestResumeInterruptDisabled(t *testing.T) {
+	a := New(agent.Config{ID: "disabled"}, WithCaller(newMock()))
+	_, err := a.ResumeInterrupt(t.Context(), schema.ResumeInterruptRequest{InterruptID: "i"})
+	if !errors.Is(err, ErrInterruptConfig) {
+		t.Fatalf("expected ErrInterruptConfig, got %v", err)
+	}
+}
+
+func TestRunScopeDropsInheritedApproval(t *testing.T) {
+	parent := interrupt.WithExecutingCall(interrupt.WithApprovedCalls(t.Context(), []string{"same"}), "same")
+	for _, p := range []entryPolicy{policyFreshRun, policyResume} {
+		child := bindRunScope(parent, p)
+		if interrupt.ExecutingCallID(child) != "" || interrupt.IsApprovedCall(child, "same") {
+			t.Error("approval crossed an agent boundary")
+		}
+	}
+	if !interrupt.IsApprovedCall(parent, "same") {
+		t.Error("parent approval lost")
+	}
+}

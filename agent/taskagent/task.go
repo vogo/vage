@@ -653,7 +653,7 @@ func (a *Agent) dispatch(ctx context.Context, event schema.Event) {
 func (a *Agent) Run(ctx context.Context, req *schema.RunRequest) (*schema.RunResponse, error) {
 	policy := policyFreshRun
 
-	ctx = bindRunValues(ctx, policy)
+	ctx = bindRunScope(ctx, policy)
 	ctx = schema.WithEventDispatcher(ctx, a.hookManager.Dispatch)
 	ctx = schema.WithSessionID(ctx, req.SessionID)
 
@@ -742,7 +742,7 @@ func (a *Agent) runMiddlewareChain(
 func (a *Agent) RunStream(ctx context.Context, req *schema.RunRequest) (*schema.RunStream, error) {
 	policy := policyFreshRun
 
-	ctx = bindRunValues(ctx, policy)
+	ctx = bindRunScope(ctx, policy)
 	ctx = schema.WithEventDispatcher(ctx, a.hookManager.Dispatch)
 
 	p, err := a.preflightEntry(ctx, policy, req)
@@ -766,7 +766,6 @@ func (a *Agent) RunStream(ctx context.Context, req *schema.RunRequest) (*schema.
 			tracker:   newBudgetTracker(p.runTokenBudget),
 			br:        br,
 			reqMsgs:   req.Messages,
-			estimated: true, // streaming path uses heuristic token estimation
 		}
 
 		if err := send(schema.NewEvent(schema.EventAgentStart, a.ID(), rc.sessionID, schema.AgentStartData{})); err != nil {

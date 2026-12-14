@@ -62,3 +62,9 @@
 - **agent-core**:任务型 Agent 通过 memory.Manager 读写会话记忆,通过 Builder 装配每轮提示;`WithContextBudget` 是窗口预算,`WithRunTokenBudget` 是 Run 累计用量,二者独立。
 
 技术实现(压缩器组合、Source 目录、token 估算)见 [memory-design](memory-design.md)。
+
+## Memory tool isolation
+
+`taskagent.RegisterMemoryTools(reg, agentID, mgr)` is opt-in. Bind one registry per agent. Shared namespaces use the store tier. Other namespaces require the session tier and an explicit session ID. The adapter reserves a separate fact prefix per agent and private session so even a tier shared across sessions cannot expose messages or another session's facts. Existing applications can keep their own key layout via `tool/memory.Register`.
+
+MapStore compares elapsed whole seconds with positive TTLs directly so large TTLs cannot wrap into immediate expiry. Zero still means no expiry.

@@ -139,7 +139,7 @@ func cloneMessagesForCheckpoint(in []schema.Message) []schema.Message {
 func (a *Agent) Resume(ctx context.Context, sessionID string) (*schema.RunResponse, error) {
 	policy := policyResume
 
-	ctx = bindRunValues(ctx, policy)
+	ctx = bindRunScope(ctx, policy)
 	ctx = schema.WithEventDispatcher(ctx, a.hookManager.Dispatch)
 	ctx = schema.WithSessionID(ctx, sessionID)
 

@@ -127,15 +127,11 @@ func Register(reg *tool.Registry, store Store) error {
 		return errStoreRequired
 	}
 
-	st := newSetTool(store)
-	if err := reg.RegisterIfAbsent(st.ToolDef(), st.Handler()); err != nil {
-		return fmt.Errorf("register %s: %w", SetToolName, err)
-	}
-	rt := newRecallTool(store)
-	if err := reg.RegisterIfAbsent(rt.ToolDef(), rt.Handler()); err != nil {
-		return fmt.Errorf("register %s: %w", RecallToolName, err)
-	}
-	return nil
+	st, rt := newSetTool(store), newRecallTool(store)
+	return reg.RegisterBatchIfAbsent(
+		tool.Registration{Def: st.ToolDef(), Handler: st.Handler()},
+		tool.Registration{Def: rt.ToolDef(), Handler: rt.Handler()},
+	)
 }
 
 func errResult(toolName string, err error) schema.ToolResult {

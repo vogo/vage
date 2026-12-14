@@ -573,3 +573,11 @@ func TestRegistry_ExecuteMiddleware_SeesLiveRegistration(t *testing.T) {
 		t.Errorf("result = %q, want late:x", result.Text())
 	}
 }
+
+func TestRegisterBatchRejectsInternalDuplicate(t *testing.T) {
+	reg := NewRegistry()
+	b := Registration{Def: schema.ToolDef{Name: "echo"}, Handler: echoHandler}
+	if err := reg.RegisterBatchIfAbsent(b, b); err == nil || len(reg.List()) != 0 {
+		t.Fatalf("duplicate batch: %v, %v", err, reg.List())
+	}
+}

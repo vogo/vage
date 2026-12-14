@@ -64,6 +64,13 @@ type recallArgs struct {
 	Limit     int    `json:"limit"`
 }
 
+// QueryStore is an optional optimization for backends that can filter
+// before loading values. Empty namespace means shared only. Apply the
+// key prefix within each namespace before limiting the result.
+type QueryStore interface {
+	QueryMemory(ctx context.Context, namespace, prefix string, limit int) ([]Entry, error)
+}
+
 type recallTool struct {
 	store Store
 }
@@ -106,40 +113,34 @@ func (t *recallTool) Handler() tool.ToolHandler {
 			limit = MaxLimit
 		}
 
-		listPrefix := ""
-		if ns != "" {
-			listPrefix = logicalKey(ns, prefix)
-		}
-
-		entries, err := t.store.List(ctx, listPrefix)
+		entries, err := t.recall(ctx, ns, prefix, limit)
 		if err != nil {
 			return errResult(RecallToolName, err), nil
 		}
 
-		filtered := make([]Entry, 0, len(entries))
-		for i := range entries {
-			e := entries[i]
-			ens, ename := splitLogicalKey(e.Key)
-			if ns == "" {
-				if !IsSharedNamespace(ens) {
-					continue
-				}
-				if prefix != "" && !strings.HasPrefix(ename, prefix) {
-					continue
-				}
-			} else if ens != ns {
-				continue
-			} else if prefix != "" && !strings.HasPrefix(ename, prefix) {
+		filtered := make([]Entry, 0, min(len(entries), limit))
+		for _, e := range entries {
+			ens, name := splitLogicalKey(e.Key)
+			if (ns == "" && !IsSharedNamespace(ens)) || (ns != "" && ens != ns) || !strings.HasPrefix(name, prefix) {
 				continue
 			}
 			filtered = append(filtered, e)
+			if len(filtered) == limit {
+				break
+			}
 		}
-		if len(filtered) > limit {
-			filtered = filtered[:limit]
-		}
-
 		return schema.TextResult("", formatEntries(filtered)), nil
 	}
+}
+
+func (t *recallTool) recall(ctx context.Context, ns, prefix string, limit int) ([]Entry, error) {
+	if q, ok := t.store.(QueryStore); ok {
+		return q.QueryMemory(ctx, ns, prefix, limit)
+	}
+	if ns == "" {
+		return t.store.List(ctx, "")
+	}
+	return t.store.List(ctx, logicalKey(ns, prefix))
 }
 
 func formatEntries(entries []Entry) string {

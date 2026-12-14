@@ -25,6 +25,7 @@ import (
 
 	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/agent"
+	"github.com/vogo/vage/interrupt"
 	"github.com/vogo/vage/tool"
 )
 
@@ -165,7 +166,7 @@ func newHandler(ag agent.Agent, extract ArgExtractor, sessCfg *sessionConfig) to
 			Messages: []schema.Message{schema.NewUserMessage(ag.Protocol(), input)},
 		}
 
-		runCtx, childSID, sessionErr := setupChildSession(ctx, sessCfg, ag, input)
+		runCtx, childSID, sessionErr := setupChildSession(interrupt.WithoutApproval(ctx), sessCfg, ag, input)
 		if sessionErr != nil {
 			return schema.ErrorResult("", "agent tool: session setup failed: "+sessionErr.Error()), nil
 		}

@@ -34,7 +34,8 @@ func (r *storeRecord) isExpired() bool {
 	if r.ttl <= 0 {
 		return false
 	}
-	return time.Since(r.createdAt) > time.Duration(r.ttl)*time.Second
+	// TTL is in seconds and may exceed the range of a nanosecond Duration.
+	return int64(time.Since(r.createdAt)/time.Second) >= r.ttl
 }
 
 // Compile-time checks.

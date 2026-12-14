@@ -17,7 +17,21 @@
 
 package taskagent
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+
+	largemodel "github.com/vogo/largemodel/model"
+)
+
+// generatedBytes measures model output for the fallback estimate. Call IDs,
+// chunk boundaries and transport framing are provider metadata.
+func generatedBytes(chunk *largemodel.Chunk) int {
+	n := len(chunk.TextDelta) + len(chunk.ThinkingDelta)
+	for _, d := range chunk.ToolCallDeltas {
+		n += len(d.Name) + len(d.ArgumentsDelta)
+	}
+	return n
+}
 
 // budgetTracker tracks token consumption against a budget for a single run.
 type budgetTracker struct {

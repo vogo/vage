@@ -111,18 +111,33 @@ func (r *Registry) Register(def schema.ToolDef, handler ToolHandler) error {
 	return nil
 }
 
-// RegisterIfAbsent atomically checks for duplicates and registers under a single write lock
-// to avoid a TOCTOU race between a separate read-lock check and Register().
+// Registration pairs a tool definition with its handler for atomic installation.
+type Registration struct {
+	Def     schema.ToolDef
+	Handler ToolHandler
+}
+
+// RegisterIfAbsent leaves an existing binding intact.
 func (r *Registry) RegisterIfAbsent(def schema.ToolDef, handler ToolHandler) error {
+	return r.RegisterBatchIfAbsent(Registration{Def: def, Handler: handler})
+}
+
+// RegisterBatchIfAbsent installs all bindings together. A duplicate in
+// the registry or within the batch leaves the registry unchanged.
+func (r *Registry) RegisterBatchIfAbsent(batch ...Registration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-
-	if _, exists := r.entries[def.Name]; exists {
-		return fmt.Errorf("tool %q already registered", def.Name)
+	seen := make(map[string]struct{}, len(batch))
+	for _, b := range batch {
+		name := b.Def.Name
+		if _, dup := seen[name]; dup || r.entries[name] != nil {
+			return fmt.Errorf("tool %q already registered", name)
+		}
+		seen[name] = struct{}{}
 	}
-
-	r.entries[def.Name] = &entry{def: def, handler: handler}
-
+	for _, b := range batch {
+		r.entries[b.Def.Name] = &entry{def: b.Def, handler: b.Handler}
+	}
 	return nil
 }
 

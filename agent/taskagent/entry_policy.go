@@ -21,6 +21,7 @@ import (
 	"context"
 
 	"github.com/vogo/largemodel/schema"
+	"github.com/vogo/vage/interrupt"
 )
 
 // entryPolicy declares which cross-cut layers a run-class entry executes.
@@ -50,8 +51,9 @@ var policyResume = entryPolicy{
 	paramResolver:   false,
 }
 
-// bindRunValues attaches a fresh run-value store when policy requires it.
-func bindRunValues(ctx context.Context, policy entryPolicy) context.Context {
+// bindRunScope prevents inherited approvals and run values crossing agent boundaries.
+func bindRunScope(ctx context.Context, policy entryPolicy) context.Context {
+	ctx = interrupt.WithoutApproval(ctx)
 	if !policy.initRunValues {
 		return ctx
 	}

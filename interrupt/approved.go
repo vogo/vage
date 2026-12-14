@@ -23,6 +23,21 @@ type approvedCallsKey struct{}
 
 type executingCallKey struct{}
 
+// WithoutApproval starts a new agent scope while retaining cancellation,
+// tracing and session values. Tool call IDs are local to a model turn.
+func WithoutApproval(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	if set, _ := ctx.Value(approvedCallsKey{}).(map[string]struct{}); len(set) > 0 {
+		ctx = context.WithValue(ctx, approvedCallsKey{}, map[string]struct{}(nil))
+	}
+	if ExecutingCallID(ctx) != "" {
+		ctx = WithExecutingCall(ctx, "")
+	}
+	return ctx
+}
+
 // WithApprovedCalls returns a child context whose approved set is the
 // non-empty ids in ids. The set is copied into a map; later mutation of
 // ids does not change the context. A nil ctx is treated as

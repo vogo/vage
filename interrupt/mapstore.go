@@ -20,6 +20,7 @@ package interrupt
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -35,8 +36,9 @@ import (
 // FileStore when a resume may happen from a different process than the
 // suspend.
 type MapStore struct {
-	mu   sync.Mutex
-	data map[string]*Record
+	mu         sync.Mutex
+	data       map[string]*Record
+	successors map[string][]string
 }
 
 // Compile-time check.
@@ -44,7 +46,7 @@ var _ Store = (*MapStore)(nil)
 
 // NewMapStore constructs an empty in-memory store.
 func NewMapStore() *MapStore {
-	return &MapStore{data: make(map[string]*Record)}
+	return &MapStore{data: make(map[string]*Record), successors: make(map[string][]string)}
 }
 
 // Create validates, assigns identity/audit fields, and stores a deep copy.
@@ -69,6 +71,9 @@ func (s *MapStore) Create(ctx context.Context, rec *Record) error {
 	rec.Status = initialStatus(rec.Pending)
 
 	s.data[rec.ID] = cloneRecord(rec)
+	if prev := rec.Supersedes; prev != "" {
+		s.successors[prev] = append(s.successors[prev], rec.ID)
+	}
 	return nil
 }
 
@@ -242,6 +247,34 @@ func (s *MapStore) Delete(ctx context.Context, id string) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if r := s.data[id]; r != nil && r.Supersedes != "" {
+		prev := r.Supersedes
+		ids := slices.DeleteFunc(s.successors[prev], func(v string) bool { return v == id })
+		if len(ids) == 0 {
+			delete(s.successors, prev)
+		} else {
+			s.successors[prev] = ids
+		}
+	}
 	delete(s.data, id)
 	return nil
+}
+
+// FindSuccessor uses the reverse links maintained with Create and Delete.
+func (s *MapStore) FindSuccessor(ctx context.Context, sessionID, oldID string) (*Record, error) {
+	if sessionID == "" || oldID == "" {
+		return nil, ErrInvalidArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var first *Record
+	for _, id := range s.successors[oldID] {
+		if r := s.data[id]; r.SessionID == sessionID {
+			first = earlierSuccessor(first, r)
+		}
+	}
+	return cloneRecord(first), nil
 }

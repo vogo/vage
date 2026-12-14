@@ -58,7 +58,7 @@ CI 在 `integrations/architecture_test.go` 中扫描**全部受管生产 Go 包*
 ### 判定口径
 
 1. **基本单位**是直接 import 边,不是 `go list -deps` 闭包。同一架构组件内的根包/子包不构成跨组件边。
-2. **L0 契约**:`github.com/vogo/largemodel/schema` 只依赖标准库;vage 内的 `schema` 只做 alias facade。`prompt` 只依赖标准库。
+2. **L0 契约**:`github.com/vogo/largemodel/schema` 只依赖标准库;vage 内的 `schema` 只做 alias facade。`prompt` 只依赖标准库。 Compatibility tests check exported types, constants and assignable function variables against the canonical package. Production consumers import the canonical schema directly. Model callers are confined to TaskAgent, RouterAgent, eval and session/tree. Provider implementations live outside vage.
 3. **默许同组件**:包路径归属同一组件时,跨子包 import 合法。
 4. **层级下降**:源组件层级 **严格高于** 目标组件层级时 import 合法(如 L3→L2、L4→L3、L2→L0)。
 5. **组合/适配边**:不满足层级下降但属有意集成的跨组件边,须在下方允许表或 ADR 精确豁免中列出;宽泛前缀白名单禁止。
@@ -104,7 +104,7 @@ CI 在 `integrations/architecture_test.go` 中扫描**全部受管生产 Go 包*
 | `workflowagent` | `agent` | Workflow Agent 基类 |
 | `context` | `memory`, `session`, `workspace`, `vector`, `hook` | 上下文装配 |
 | `session` | `memory`, `hook`, `vector` | 会话树、压缩 hook 与向量 hook |
-| `tool` | `agent`, `session`, `sessionview`, `workspace`, `vector` | agent-as-tool、状态/检索工具 |
+| `tool` | `agent`, `session`, `sessionview`, `workspace`, `vector` | agent-as-tool、状态/检索工具 The agent-as-tool adapter also uses `interrupt.WithoutApproval` to isolate child context. |
 | `mcp` | `tool`, `security`, `agent` | MCP 工具桥接与脱敏 |
 | `vector` | `hook` | 归档 hook |
 

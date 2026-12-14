@@ -145,3 +145,21 @@ func TestMapStore_SetCreatedAtForTest_Missing(t *testing.T) {
 	// Should be a no-op, not panic.
 	s.SetCreatedAtForTest("missing", time.Now())
 }
+
+func TestMapStoreLongTTLDoesNotWrap(t *testing.T) {
+	s := NewMapStore()
+	ctx := t.Context()
+	const ttl = int64(9223372037) // First whole second beyond time.Duration.
+	if err := s.Set(ctx, "one", 1, ttl); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BatchSet(ctx, map[string]any{"two": 2}, ttl); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.Get(ctx, "one"); err != nil || !ok {
+		t.Fatalf("long-lived entry expired: %v", err)
+	}
+	if entries, err := s.List(ctx, ""); err != nil || len(entries) != 2 {
+		t.Fatalf("List=%v err=%v", entries, err)
+	}
+}

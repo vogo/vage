@@ -417,3 +417,42 @@ func itoa(i int) string {
 	}
 	return string(buf[pos:])
 }
+
+func TestRegisterConflictLeavesRegistryUnchanged(t *testing.T) {
+	for _, name := range []string{SetToolName, RecallToolName} {
+		reg := newRegistry()
+		if err := reg.Register(schema.ToolDef{Name: name, Description: "original"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := Register(reg, newMapStore()); err == nil {
+			t.Fatalf("accepted conflicting %s", name)
+		}
+		got := reg.List()
+		if len(got) != 1 || got[0].Name != name || got[0].Description != "original" {
+			t.Fatalf("partial registration: %v", got)
+		}
+	}
+}
+
+type queryProbe struct {
+	Store
+	ns, prefix string
+	limit      int
+}
+
+func (p *queryProbe) QueryMemory(_ context.Context, ns, prefix string, limit int) ([]Entry, error) {
+	p.ns, p.prefix, p.limit = ns, prefix, limit
+	return []Entry{{Key: "private:abc", Value: "hidden"}, {Key: "project:other", Value: "other"}, {Key: "project:abc", Value: "first"}, {Key: "user:abc", Value: "second"}}, nil
+}
+
+func TestRecallPushesDownQueryAndRechecksResults(t *testing.T) {
+	probe := &queryProbe{}
+	reg := newRegistry()
+	if err := Register(reg, probe); err != nil {
+		t.Fatal(err)
+	}
+	got := resultText(callTool(t, reg, t.Context(), RecallToolName, `{"prefix":"ab","limit":1}`))
+	if probe.ns != "" || probe.prefix != "ab" || probe.limit != 1 || got != "1 entries:\n1. project:abc\n   first\n" {
+		t.Fatalf("query=%+v result=%q", probe, got)
+	}
+}

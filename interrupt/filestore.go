@@ -426,34 +426,55 @@ func (s *FileStore) List(ctx context.Context, sessionID string) ([]*Meta, error)
 		return nil, fmt.Errorf("%w: session id is empty", ErrInvalidArgument)
 	}
 
-	entries, err := os.ReadDir(s.root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("interrupt: read dir %q: %w", s.root, err)
-	}
-
 	out := make([]*Meta, 0)
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, recordFileExt) || strings.HasSuffix(name, recordTmpExt) {
-			continue // skips .lock and .json.tmp
-		}
-
-		id := name[:len(name)-len(recordFileExt)]
-		r, err := s.readRecord(id)
-		if err != nil {
-			continue
-		}
+	err := s.scanRecords(ctx, func(r *Record) {
 		if r.SessionID == sessionID {
 			out = append(out, metaFrom(r))
 		}
+	})
+	return out, err
+}
+
+// FindSuccessor reads each record once, avoiding a second Get for every
+// session member. A directory scan also works with pre-existing stores.
+func (s *FileStore) FindSuccessor(ctx context.Context, sessionID, oldID string) (*Record, error) {
+	if sessionID == "" || oldID == "" {
+		return nil, ErrInvalidArgument
 	}
-	return out, nil
+	var first *Record
+	err := s.scanRecords(ctx, func(r *Record) {
+		if r.SessionID == sessionID && r.Supersedes == oldID && r.ID != oldID {
+			first = earlierSuccessor(first, r)
+		}
+	})
+	return first, err
+}
+
+func (s *FileStore) scanRecords(ctx context.Context, visit func(*Record)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(s.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("interrupt: read dir %q: %w", s.root, err)
+	}
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		id, ok := strings.CutSuffix(e.Name(), recordFileExt)
+		if e.IsDir() || !ok {
+			continue
+		}
+		r, err := s.readRecord(id)
+		if err == nil {
+			visit(r)
+		}
+	}
+	return nil
 }
 
 // Delete removes the record file for id under the same exclusive lock as
