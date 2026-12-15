@@ -148,10 +148,11 @@ wait rather than fail.
 Messages are stored in the wire form of the vendor that produced them, so an
 agent's `Protocol` must match its caller's; replaying a conversation against a
 different protocol fails with `schema.ErrProtocolMismatch` rather than being
-silently converted. Runnable versions of these snippets live in
-[`largemodel/example_test.go`](largemodel/example_test.go); the `Quick` and
-`New` constructions above run side by side in
-[`agent/taskagent/example_test.go`](agent/taskagent/example_test.go).
+silently converted.
+
+模型调用示例位于独立模块 `github.com/vogo/largemodel/model` 的 `example_test.go`。
+[`Quick` 和 `New` 的示例](agent/taskagent/example_test.go)展示两种 Agent 构造方式，
+[多端点故障转移示例](agent/taskagent/example_caller_test.go)展示如何通过 `WithCaller` 接入路由。
 
 ## Context window budget
 
@@ -253,9 +254,9 @@ a := taskagent.New(
 `vv` hosts that today call `configs.NewLLMClient` (`NewCaller`, one endpoint)
 migrate by lifting that endpoint into `OpenAIConfig`/`AnthropicConfig` as the
 first item and appending same-protocol backups. There is no cross-protocol
-failover. The tenant-binding example lives in
-[`largemodel/example_test.go`](largemodel/example_test.go)
-(`ExampleBuildCaller_tenantBinding`).
+failover.
+
+按租户复用 Caller 的示例见 [`ExampleWithCaller_tenantBinding`](agent/taskagent/example_caller_test.go)。
 
 There is a third entry point for a client you assembled yourself:
 

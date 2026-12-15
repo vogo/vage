@@ -81,4 +81,10 @@
 - **tooling**:上下文编辑的 stale_resource 判定需查询工具的资源语义(ResourceTracker),识别"被后续写作废的旧读结果"。
 - **memory**:与记忆压缩互补 —— 编辑管"每轮少付 token",压缩管"记多少历史"(见 [memory-design](../../memory/memory/memory-design.md))。
 
-技术实现(中间件清单、上下文编辑 V1/V2 兼容层、能力协商与结构化 helper)见 [model-design](model-design.md)。多端点路由、重试与健康见 [router-design](router-design.md)。可编译示例:`largemodel/example_test.go`(formal fields / ExtraBody / strict capabilities)、`largemodel/model/structured/example_test.go`、`schema/example_media_test.go`。
+技术实现(中间件清单、上下文编辑 V1/V2 兼容层、能力协商与结构化 helper)见 [model-design](model-design.md)。多端点路由、重试与健康见 [router-design](router-design.md)。
+
+以下示例路径均相对于独立模块 `github.com/vogo/largemodel` 的根目录。
+
+- `model/example_test.go` 演示 Caller 构造、请求字段和严格能力检查。
+- `model/provider/openais/example_test.go` 演示如何通过 `WithExtraBody` 添加扩展字段并检测字段冲突。
+- `model/structured/example_test.go` 和 `schema/example_media_test.go` 分别演示结构化输出和多媒体消息。
