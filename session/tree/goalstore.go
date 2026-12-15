@@ -213,9 +213,25 @@ func prepare(old *SessionTree, id string, b Batch, now time.Time) (*SessionTree,
 			if c.ID == "$new" {
 				c.ID = lastCreated
 			}
+			previous := t.Focus()
+			var revision uint64
+			if n := t.Nodes[c.ID]; n != nil {
+				revision = n.Revision
+			}
 			r.ID, err = t.apply(c, b.RequestID, now)
 			if err != nil {
 				return nil, zero, err
+			}
+			switch c.Op {
+			case "pause", "block", "cancel", "replace", "complete":
+				t.LastCompactionEventVersion = t.Version
+			case "refine":
+				if t.Nodes[c.ID].Revision != revision {
+					t.LastCompactionEventVersion = t.Version
+				}
+			}
+			if next := t.Focus(); next != nil && previous != next && (previous != nil || c.Op == "resume") {
+				t.LastCompactionEventVersion = t.Version
 			}
 			r.IDs = append(r.IDs, r.ID)
 			if c.Op == "create" || c.Op == "replace" {

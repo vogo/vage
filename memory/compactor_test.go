@@ -237,7 +237,10 @@ func TestConversationCompactor_EstimateTokens(t *testing.T) {
 func TestConversationCompactor_WithMaxInputTokens(t *testing.T) {
 	var receivedMsgs []schema.Message
 	captureSummarizer := func(_ context.Context, msgs []schema.Message) (string, error) {
-		receivedMsgs = msgs
+		if EstimateMessages(nil, msgs) > 10 {
+			t.Fatal("over budget")
+		}
+		receivedMsgs = append(receivedMsgs, msgs...)
 		return "truncated summary", nil
 	}
 
@@ -261,22 +264,16 @@ func TestConversationCompactor_WithMaxInputTokens(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Should have truncated the input to the summarizer.
-	if len(receivedMsgs) >= 6 {
-		t.Errorf("expected truncated input, got %d messages", len(receivedMsgs))
+	var joined string
+	for _, msg := range receivedMsgs {
+		joined += msg.Text()
 	}
-
-	// Check an omission marker exists.
-	hasMarker := false
-	for _, m := range receivedMsgs {
-		if strings.Contains(m.Text(), "messages omitted") {
-			hasMarker = true
-			break
-		}
+	var expected string
+	for _, msg := range msgs[1:7] {
+		expected += msg.Text()
 	}
-
-	if !hasMarker {
-		t.Error("truncated input should contain an omission marker")
+	if joined != expected {
+		t.Fatal("missing source material")
 	}
 
 	// Result should still be well-formed.
@@ -425,5 +422,51 @@ func TestConversationCompactor_ExistingSummaryMessage(t *testing.T) {
 	// System + new summary + last pair = 4.
 	if len(result) != 4 {
 		t.Errorf("expected 4 messages, got %d", len(result))
+	}
+}
+
+func TestCompactionPolicy(t *testing.T) {
+	p := NewCompactionPolicy(128000, .8, .5, .1)
+	if p != (CompactionPolicy{92160, 46080, 9216}) {
+		t.Fatal(p)
+	}
+	for _, tc := range []struct {
+		h, d  int
+		event bool
+		want  string
+	}{
+		{46079, 10000, true, ""},
+		{46080, 9215, true, ""},
+		{46080, 9216, true, "goal_event"},
+		{92159, 1, false, ""},
+		{92160, 1, false, "normal"},
+		{92160, 9216, true, "normal"},
+		{47000, 500, true, ""},
+		{58000, 11000, true, "goal_event"},
+	} {
+		if got := p.Reason(tc.h, tc.d, tc.event); got != tc.want {
+			t.Fatal(tc, got)
+		}
+	}
+	if NewCompactionPolicy(128000, .8, 0, .1).Reason(60000, 60000, true) != "" {
+		t.Fatal("early disabled")
+	}
+	if got := NewCompactionPolicy(101, .8, .51, .1); got != (CompactionPolicy{72, 37, 8}) {
+		t.Fatal(got)
+	}
+}
+
+func TestCompactionPendingParallelTools(t *testing.T) {
+	const p = schema.ProtocolOpenAIChat
+	ms := []schema.Message{userMsg("a"), assistantMsg("b"), userMsg("c"), schema.NewAssistantTurn(p, "", "", []schema.ToolCall{{ID: "1"}, {ID: "2"}}), schema.NewToolResultMessage(p, "1", "ok", false)}
+	if _, end := CompactionRange(ms, 0); end != 2 {
+		t.Fatal(end)
+	}
+	ms = append(ms, schema.NewToolResultMessage(p, "2", "ok", false), assistantMsg("done"), userMsg("latest"))
+	if _, end := CompactionRange(ms, 1); end != 2 {
+		t.Fatal(end)
+	}
+	if _, end := CompactionRange(ms, 0); end != 7 {
+		t.Fatal(end)
 	}
 }

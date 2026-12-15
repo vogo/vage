@@ -41,14 +41,15 @@ var (
 )
 
 type GoalSpec struct {
-	Objective    string   `json:"objective"`
-	Constraints  []string `json:"constraints,omitempty"`
-	Acceptance   []string `json:"acceptance,omitempty"`
-	SourceRefs   []string `json:"source_refs,omitempty"`
-	ReadOnly     bool     `json:"read_only,omitempty"`
-	BlockReason  string   `json:"block_reason,omitempty"`
-	NextAction   string   `json:"next_action,omitempty"`
-	ResumeNodeID string   `json:"resume_node_id,omitempty"`
+	ApprovalSource string   `json:"approval_source,omitempty"`
+	Objective      string   `json:"objective"`
+	Constraints    []string `json:"constraints,omitempty"`
+	Acceptance     []string `json:"acceptance,omitempty"`
+	SourceRefs     []string `json:"source_refs,omitempty"`
+	ReadOnly       bool     `json:"read_only,omitempty"`
+	BlockReason    string   `json:"block_reason,omitempty"`
+	NextAction     string   `json:"next_action,omitempty"`
+	ResumeNodeID   string   `json:"resume_node_id,omitempty"`
 }
 
 func (g *GoalSpec) clone() *GoalSpec {
@@ -344,6 +345,7 @@ func (t *SessionTree) apply(c Change, src string, now time.Time) (string, error)
 				}
 			} else {
 				s.SourceRefs = append(s.SourceRefs, src)
+				s.ApprovalSource = src
 			}
 			g.Status = StatusDone
 		case "plan":

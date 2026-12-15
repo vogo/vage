@@ -219,14 +219,16 @@ type TreeNode struct {
 // optional cursor, and a flat node map keyed by id. The shape is also the
 // on-disk format for FileTreeStore's tree.json.
 type SessionTree struct {
-	FormatVersion int                  `json:"format_version,omitempty"`
-	Version       uint64               `json:"version,omitempty"`
-	Receipts      map[string]Receipt   `json:"receipts,omitempty"`
-	SessionID     string               `json:"session_id"`
-	RootID        string               `json:"root_id"`
-	Cursor        string               `json:"cursor,omitempty"`
-	Nodes         map[string]*TreeNode `json:"nodes"`
-	UpdatedAt     time.Time            `json:"updated_at"`
+	// LastCompactionEventVersion survives retries and out-of-process goal commands.
+	LastCompactionEventVersion uint64               `json:"last_compaction_event_version,omitempty"`
+	FormatVersion              int                  `json:"format_version,omitempty"`
+	Version                    uint64               `json:"version,omitempty"`
+	Receipts                   map[string]Receipt   `json:"receipts,omitempty"`
+	SessionID                  string               `json:"session_id"`
+	RootID                     string               `json:"root_id"`
+	Cursor                     string               `json:"cursor,omitempty"`
+	Nodes                      map[string]*TreeNode `json:"nodes"`
+	UpdatedAt                  time.Time            `json:"updated_at"`
 }
 
 // generateNodeID returns a sortable, filesystem-safe node id of the form
