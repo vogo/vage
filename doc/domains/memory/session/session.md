@@ -52,3 +52,9 @@
 - **checkpoint**:与本领域互补 —— 会话是"事实流",检查点是"续跑快照",读路径与生命周期各自独立。
 
 技术实现(存储后端、SessionTree 工具、原子写)见 [session-design](session-design.md)。
+
+## Managed session goals
+
+The optional managed format uses a neutral session root. Its direct goal children represent independent deliverables. Replanning changes the task branch of a goal. A goal keeps its identity and advances its revision when requirements change. The active ancestor of the cursor determines focus. Temporary inspection leaves the cursor intact.
+
+Goal completion requires evidence for every acceptance item at the current revision or explicit user approval. Evidence references are assertions supplied by the host. Applications remain responsible for their validity and for authenticating the caller. A successful Run alone cannot close a goal. See [storage and projection](session-design.md#goal-transactions).

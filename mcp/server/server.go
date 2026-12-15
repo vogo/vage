@@ -118,22 +118,22 @@ func (s *Server) Serve(ctx context.Context, transport mcp.Transport) error {
 // RegisterAgent registers a vage Agent as an MCP tool.
 // The tool name is the agent ID and the description is the agent description.
 func (s *Server) RegisterAgent(a agent.Agent) error {
+	return s.registerAgent(a, false)
+}
+
+// RegisterSessionAgent explicitly opts into caller-scoped persistent sessions.
+func (s *Server) RegisterSessionAgent(a agent.Agent) error { return s.registerAgent(a, true) }
+
+func (s *Server) registerAgent(a agent.Agent, session bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	s.server.AddTool(&mcp.Tool{
-		Name:        a.ID(),
-		Description: a.Description(),
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"input": map[string]any{
-					"type":        "string",
-					"description": "Input text for the agent",
-				},
-			},
-		},
-	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	props := map[string]any{"input": map[string]any{"type": "string", "description": "Input text for the agent"}}
+	inputSchema := map[string]any{"type": "object", "properties": props}
+	if session {
+		props["session_id"] = map[string]string{"type": "string"}
+		inputSchema["required"] = []string{"input", "session_id"}
+	}
+	s.server.AddTool(&mcp.Tool{Name: a.ID(), Description: a.Description(), InputSchema: inputSchema}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args, blockResp := s.applyInboundScan(ctx, a.ID(), req.Params.Arguments)
 		if blockResp != nil {
 			return blockResp, nil
@@ -150,6 +150,13 @@ func (s *Server) RegisterAgent(a agent.Agent) error {
 			Messages: []schema.Message{schema.NewUserMessage(a.Protocol(), input)},
 		}
 
+		if session {
+			sid, _ := args["session_id"].(string)
+			if sid == "" {
+				return nil, fmt.Errorf("session_id is required")
+			}
+			runReq.SessionID = sid
+		}
 		resp, err := a.Run(ctx, runReq)
 		if err != nil {
 			return &mcp.CallToolResult{

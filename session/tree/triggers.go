@@ -170,7 +170,7 @@ func eligibleChildren(tr *SessionTree, parent *TreeNode) []*TreeNode {
 		if !ok {
 			continue
 		}
-		if c.Promoted || c.Pinned {
+		if c.Promoted || c.Pinned || tr.FormatVersion != 0 && !tr.foldable(c) {
 			continue
 		}
 		out = append(out, c)

@@ -28,3 +28,11 @@
 - **并发**:同一会话的写入经进程内锁串行化;跨会话并发安全。
 - **隔离**:子代理 scratch 与父 notes 物理隔离,retry 清空,防止失败尝试污染父状态(章程 AI 工程原则:上下文隔离)。
 - **可恢复**:会话可列出、可跨运行恢复;与 `checkpoint` 的续跑快照互补而非重叠。
+
+## Goal transactions
+
+MapTreeStore and FileTreeStore implement the optional tree.GoalStore capability. The legacy SessionTreeStore method set is unchanged. GoalSpec holds requirements separately from a foldable summary. Goal status and identity remain node fields. The session/goal package constructs read views over the same snapshot. The context GoalSource reserves the selected contract as mandatory input. Only the primary agent should receive the optional directory.
+
+A batch commits under one tree version with one request ID. Repeating the same ID and changes returns the saved receipt. Changing the payload or submitting a stale version fails. IDs in the receipt follow operation order. A session lease spans a host turn, with short storage locks per commit. File writers use an advisory lock and atomic replacement. Use a local filesystem supporting these semantics. Legacy writers do not coordinate with managed hosts and must be stopped before upgrade. Keep administration and whole-session deletion under the host lease.
+
+Managed trees reject legacy node mutations. Upgrade is explicit and creates a legacy backup on disk. Reverting to an older binary requires restoring the backup after exporting subsequent work. Current task paths and open branches survive promotion. A changed snapshot invalidates an in-flight summary. Hooks notify readers after a successful commit, and readers refresh the entire snapshot. The receipt protects tree mutations only. External side effects require independent idempotency.
