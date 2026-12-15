@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/vogo/largemodel/schema"
+	"github.com/vogo/vage/session/goal"
 	"github.com/vogo/vage/session/tree"
 )
 
@@ -172,6 +173,11 @@ func (s *SessionTreeSource) Fetch(ctx context.Context, in FetchInput) (FetchResu
 		return FetchResult{Report: rep}, nil
 	}
 
+	if tr != nil && tr.FormatVersion != 0 {
+		if err := tr.ValidateGoals(); err != nil {
+			return FetchResult{}, err
+		}
+	}
 	view, ok := s.buildView(tr)
 	if !ok {
 		// A tree with no usable root (corruption or empty Nodes) is
@@ -185,6 +191,9 @@ func (s *SessionTreeSource) Fetch(ctx context.Context, in FetchInput) (FetchResu
 	render := s.Render
 	if render == nil {
 		render = defaultTreeRender
+		if tr.FormatVersion == tree.GoalFormat && !s.IncludePromoted {
+			render = func(_ FetchInput, v TreeView) string { return goal.WorkingSet(v.Tree, defaultTreeMaxBytes) }
+		}
 	}
 	render = recoveringTreeRenderer(render)
 

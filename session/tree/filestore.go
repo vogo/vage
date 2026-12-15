@@ -54,8 +54,8 @@ const (
 // Concurrency: writes against the same session are serialised by a per-
 // session sync.Mutex (allocated lazily). Reads are intentionally lock-free
 // — atomic-renamed file writes mean a concurrent reader either sees the
-// previous version or the new one. Cross-process coordination is not
-// provided; running multiple writers against the same root is undefined.
+// previous version or the new one. Managed Apply calls also take an advisory
+// lease. Never mix legacy writers or administrative deletion with active runs.
 //
 // Hook dispatch happens AFTER the per-session lock is released. This
 // matches MapTreeStore and prevents a sync hook that calls back into the
@@ -252,6 +252,10 @@ func (s *FileTreeStore) AddNode(ctx context.Context, sessionID, parentID string,
 	mu.Lock()
 
 	tr, err := s.readTree(sessionID)
+	if tr != nil && tr.FormatVersion != 0 {
+		mu.Unlock()
+		return nil, ErrManaged
+	}
 	if err != nil {
 		mu.Unlock()
 		return nil, err
@@ -311,6 +315,10 @@ func (s *FileTreeStore) UpdateNode(ctx context.Context, sessionID string, n Tree
 	mu.Lock()
 
 	tr, err := s.readTree(sessionID)
+	if tr != nil && tr.FormatVersion != 0 {
+		mu.Unlock()
+		return nil, ErrManaged
+	}
 	if err != nil {
 		mu.Unlock()
 		return nil, err
@@ -366,6 +374,10 @@ func (s *FileTreeStore) DeleteNode(ctx context.Context, sessionID, nodeID string
 	mu.Lock()
 
 	tr, err := s.readTree(sessionID)
+	if tr != nil && tr.FormatVersion != 0 {
+		mu.Unlock()
+		return ErrManaged
+	}
 	if err != nil {
 		mu.Unlock()
 		return err
@@ -426,6 +438,10 @@ func (s *FileTreeStore) SetCursor(ctx context.Context, sessionID, nodeID string)
 	mu.Lock()
 
 	tr, err := s.readTree(sessionID)
+	if tr != nil && tr.FormatVersion != 0 {
+		mu.Unlock()
+		return ErrManaged
+	}
 	if err != nil {
 		mu.Unlock()
 		return err
@@ -480,7 +496,7 @@ func (s *FileTreeStore) DeleteTree(ctx context.Context, sessionID string) error 
 		mu.Unlock()
 		return fmt.Errorf("tree: delete: %w", err)
 	}
-	s.locks.Delete(sessionID)
+	// Keep the same mutex for waiters across deletion and recreation.
 	mu.Unlock()
 
 	s.dispatch(ctx, sessionID, schema.SessionTreeOpDeleteTree, nil, 0)
@@ -588,6 +604,7 @@ func (s *FileTreeStore) PromoteNode(ctx context.Context, sessionID, nodeID strin
 		mu.Unlock()
 		return nil, fmt.Errorf("%w: %q", ErrNotFound, nodeID)
 	}
+	version := tr.Version
 	parentSnap := cloneNode(parent)
 	eligibleSnap := cloneEligible(eligibleChildren(tr, parent))
 	mu.Unlock()
@@ -605,6 +622,15 @@ func (s *FileTreeStore) PromoteNode(ctx context.Context, sessionID, nodeID strin
 	}
 	newSummary = clampSummary(newSummary, SummaryMaxBytes)
 
+	// Coordinate the managed commit with other processes after the LLM returns.
+	if version != 0 {
+		_, release, err := s.Lease(ctx, sessionID)
+		if err != nil {
+			s.dispatchFailed(ctx, sessionID, nodeID, err)
+			return nil, err
+		}
+		defer release()
+	}
 	// Phase 3: re-acquire the lock and apply.
 	mu.Lock()
 	tr, err = s.readTree(sessionID)
@@ -621,11 +647,19 @@ func (s *FileTreeStore) PromoteNode(ctx context.Context, sessionID, nodeID strin
 		return nil, err
 	}
 	now := s.now()
+	if tr.Version != version || tr.FormatVersion != 0 && version == 0 {
+		mu.Unlock()
+		s.dispatchFailed(ctx, sessionID, nodeID, ErrConflict)
+		return nil, ErrConflict
+	}
 	folded := applyPromotion(parent, tr, newSummary, eligibleSnap, now)
 	// Skip the disk write when applyPromotion produced no mutation; the
 	// snapshot raced empty (every planned child got promoted/pinned in
 	// the gap) and writing back a byte-identical tree would be wasted IO.
 	if folded > 0 {
+		if tr.FormatVersion != 0 {
+			tr.Version++
+		}
 		tr.UpdatedAt = now
 		if err := s.writeTree(sessionID, tr); err != nil {
 			mu.Unlock()

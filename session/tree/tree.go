@@ -44,7 +44,7 @@ import (
 // every store implementation and renderer.
 type NodeType string
 
-// NodeType constants.
+// NodeType constants. NodeSession is reserved for managed trees.
 const (
 	NodeGoal        NodeType = "goal"
 	NodeSubtask     NodeType = "subtask"
@@ -56,7 +56,7 @@ const (
 // Valid reports whether t is one of the recognised NodeType constants.
 func (t NodeType) Valid() bool {
 	switch t {
-	case NodeGoal, NodeSubtask, NodeFact, NodeObservation, NodeArtifactRef:
+	case NodeSession, NodeGoal, NodeSubtask, NodeFact, NodeObservation, NodeArtifactRef:
 		return true
 	default:
 		return false
@@ -66,7 +66,7 @@ func (t NodeType) Valid() bool {
 // NodeStatus enumerates lifecycle states a node may occupy.
 type NodeStatus string
 
-// NodeStatus constants.
+// NodeStatus constants. Managed goals additionally support paused and cancelled.
 const (
 	StatusPending    NodeStatus = "pending"
 	StatusActive     NodeStatus = "active"
@@ -78,7 +78,7 @@ const (
 // Valid reports whether s is one of the recognised NodeStatus constants.
 func (s NodeStatus) Valid() bool {
 	switch s {
-	case StatusPending, StatusActive, StatusDone, StatusBlocked, StatusSuperseded:
+	case StatusPaused, StatusCancelled, StatusPending, StatusActive, StatusDone, StatusBlocked, StatusSuperseded:
 		return true
 	default:
 		return false
@@ -176,9 +176,12 @@ var (
 // ContentRef, EmbeddingID, Evidence, Supersedes, Pinned, Metadata. Type and
 // Parent are fixed at creation; reshape requires Delete + Add.
 type TreeNode struct {
-	ID     string     `json:"id"`
-	Type   NodeType   `json:"type"`
-	Status NodeStatus `json:"status"`
+	Goal      *GoalSpec  `json:"goal,omitempty"`
+	Revision  uint64     `json:"revision,omitempty"`
+	Criterion string     `json:"criterion,omitempty"`
+	ID        string     `json:"id"`
+	Type      NodeType   `json:"type"`
+	Status    NodeStatus `json:"status"`
 
 	Title   string `json:"title"`
 	Summary string `json:"summary,omitempty"`
@@ -216,11 +219,14 @@ type TreeNode struct {
 // optional cursor, and a flat node map keyed by id. The shape is also the
 // on-disk format for FileTreeStore's tree.json.
 type SessionTree struct {
-	SessionID string               `json:"session_id"`
-	RootID    string               `json:"root_id"`
-	Cursor    string               `json:"cursor,omitempty"`
-	Nodes     map[string]*TreeNode `json:"nodes"`
-	UpdatedAt time.Time            `json:"updated_at"`
+	FormatVersion int                  `json:"format_version,omitempty"`
+	Version       uint64               `json:"version,omitempty"`
+	Receipts      map[string]Receipt   `json:"receipts,omitempty"`
+	SessionID     string               `json:"session_id"`
+	RootID        string               `json:"root_id"`
+	Cursor        string               `json:"cursor,omitempty"`
+	Nodes         map[string]*TreeNode `json:"nodes"`
+	UpdatedAt     time.Time            `json:"updated_at"`
 }
 
 // generateNodeID returns a sortable, filesystem-safe node id of the form
@@ -276,10 +282,13 @@ func validateNodeID(id string) error {
 // invoked from CreateTree (root) and AddNode (children). UpdateNode reuses
 // validateNodeUpdate which only checks the mutable surface.
 func validateNodePayload(n TreeNode) error {
-	if !n.Type.Valid() {
+	if n.Goal != nil || n.Revision != 0 || n.Criterion != "" {
+		return ErrManaged
+	}
+	if !n.Type.Valid() || n.Type == NodeSession {
 		return fmt.Errorf("%w: node type %q is unknown", ErrInvalidArgument, n.Type)
 	}
-	if n.Status != "" && !n.Status.Valid() {
+	if n.Status != "" && !taskStatus(n.Status) {
 		return fmt.Errorf("%w: node status %q is unknown", ErrInvalidArgument, n.Status)
 	}
 	if n.Title == "" {
@@ -298,7 +307,7 @@ func validateNodePayload(n TreeNode) error {
 // Title can be empty in updates? No — title is required on every node, so
 // reject "" even on update.
 func validateNodeUpdate(n TreeNode) error {
-	if n.Status != "" && !n.Status.Valid() {
+	if n.Status != "" && !taskStatus(n.Status) {
 		return fmt.Errorf("%w: node status %q is unknown", ErrInvalidArgument, n.Status)
 	}
 	if n.Title == "" {
@@ -323,6 +332,7 @@ func cloneNode(n *TreeNode) *TreeNode {
 		return nil
 	}
 	out := *n
+	out.Goal = n.Goal.clone()
 	if n.Children != nil {
 		out.Children = make([]string, len(n.Children))
 		copy(out.Children, n.Children)
@@ -350,6 +360,10 @@ func cloneTree(t *SessionTree) *SessionTree {
 		return nil
 	}
 	out := *t
+	out.Receipts = maps.Clone(t.Receipts)
+	for key, r := range out.Receipts {
+		out.Receipts[key] = r.clone()
+	}
 	if t.Nodes != nil {
 		out.Nodes = make(map[string]*TreeNode, len(t.Nodes))
 		for k, v := range t.Nodes {

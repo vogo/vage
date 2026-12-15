@@ -32,8 +32,9 @@ import (
 // guards every tree owned by the store; per-tree locking is unnecessary
 // because tree operations are infrequent compared with event/state writes.
 type MapTreeStore struct {
-	mu    sync.RWMutex
-	trees map[string]*SessionTree
+	leases sync.Map
+	mu     sync.RWMutex
+	trees  map[string]*SessionTree
 
 	hooks *hook.Manager
 	now   func() time.Time
@@ -190,6 +191,10 @@ func (s *MapTreeStore) AddNode(ctx context.Context, sessionID, parentID string, 
 
 	s.mu.Lock()
 	tr, ok := s.trees[sessionID]
+	if tr != nil && tr.FormatVersion != 0 {
+		s.mu.Unlock()
+		return nil, ErrManaged
+	}
 	if !ok {
 		s.mu.Unlock()
 		return nil, ErrTreeMissing
@@ -243,6 +248,10 @@ func (s *MapTreeStore) UpdateNode(ctx context.Context, sessionID string, n TreeN
 
 	s.mu.Lock()
 	tr, ok := s.trees[sessionID]
+	if tr != nil && tr.FormatVersion != 0 {
+		s.mu.Unlock()
+		return nil, ErrManaged
+	}
 	if !ok {
 		s.mu.Unlock()
 		return nil, ErrTreeMissing
@@ -290,6 +299,10 @@ func (s *MapTreeStore) DeleteNode(ctx context.Context, sessionID, nodeID string)
 
 	s.mu.Lock()
 	tr, ok := s.trees[sessionID]
+	if tr != nil && tr.FormatVersion != 0 {
+		s.mu.Unlock()
+		return ErrManaged
+	}
 	if !ok {
 		s.mu.Unlock()
 		return ErrTreeMissing
@@ -344,6 +357,10 @@ func (s *MapTreeStore) SetCursor(ctx context.Context, sessionID, nodeID string) 
 
 	s.mu.Lock()
 	tr, ok := s.trees[sessionID]
+	if tr != nil && tr.FormatVersion != 0 {
+		s.mu.Unlock()
+		return ErrManaged
+	}
 	if !ok {
 		s.mu.Unlock()
 		return ErrTreeMissing
@@ -516,6 +533,7 @@ func (s *MapTreeStore) PromoteNode(ctx context.Context, sessionID, nodeID string
 		s.mu.RUnlock()
 		return nil, fmt.Errorf("%w: %q", ErrNotFound, nodeID)
 	}
+	version := tr.Version
 	parentSnap := cloneNode(parent)
 	eligibleSnap := cloneEligible(eligibleChildren(tr, parent))
 	s.mu.RUnlock()
@@ -549,8 +567,16 @@ func (s *MapTreeStore) PromoteNode(ctx context.Context, sessionID, nodeID string
 		return nil, err
 	}
 	now := s.now()
+	if tr.Version != version || tr.FormatVersion != 0 && version == 0 {
+		s.mu.Unlock()
+		s.dispatchFailed(ctx, sessionID, nodeID, ErrConflict)
+		return nil, ErrConflict
+	}
 	folded := applyPromotion(parent, tr, newSummary, eligibleSnap, now)
 	if folded > 0 {
+		if tr.FormatVersion != 0 {
+			tr.Version++
+		}
 		tr.UpdatedAt = now
 	}
 	updatedParent := cloneNode(parent)
