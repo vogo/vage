@@ -68,3 +68,9 @@
 `taskagent.RegisterMemoryTools(reg, agentID, mgr)` is opt-in. Bind one registry per agent. Shared namespaces use the store tier. Other namespaces require the session tier and an explicit session ID. The adapter reserves a separate fact prefix per agent and private session so even a tier shared across sessions cannot expose messages or another session's facts. Existing applications can keep their own key layout via `tool/memory.Register`.
 
 MapStore compares elapsed whole seconds with positive TTLs directly so large TTLs cannot wrap into immediate expiry. Zero still means no expiry.
+
+## 长会话压缩
+
+ConversationCompactor 用完整用户轮次划分保留区。开头的宿主指令、最新待处理用户输入和未闭合的并行工具调用所在轮次均受保护。已有压缩标记的摘要仍可参与下一次压缩。配置摘要输入上限后，超过上限的材料分批处理，保持原顺序。单条过长文本可拆分给摘要器，原消息不变。无法安全拆分、批次过多、摘要为空或调用失败时返回错误，调用方应保留旧历史。
+
+CompactIfNeeded 在达到阈值时尝试压缩，仅在估算 Token 减少时报告成功。CompactionPolicy 另提供目标事件的提前判断。宿主负责统计原始消息增量、消费目标事件和原子发布结果。摘要仅供参考，不授予任何操作权限。

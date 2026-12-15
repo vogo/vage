@@ -59,3 +59,30 @@ func TestGoalBudgetAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHandoffVersionIsolation(t *testing.T) {
+	s := tree.NewMapTreeStore()
+	ctx := t.Context()
+	if _, err := s.Apply(ctx, "s", tree.Batch{RequestID: "1", Changes: []tree.Change{{Op: "create", Title: "A"}}}); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := goal.Read(ctx, s, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = goal.WithScope(ctx, goal.Scope{Tree: tr, Selected: tr.Focus()})
+	src := GoalSummarySource{}
+	for _, rev := range []uint64{1, 2} {
+		scoped := WithGoalHistory(ctx, tr.Focus().ID, rev, `{"outcomes":["result"]}`)
+		res, err := src.Fetch(scoped, FetchInput{SessionID: "s", Protocol: schema.ProtocolOpenAIChat})
+		if err != nil || (len(res.Messages) == 1) != (rev == 1) {
+			t.Fatal(res, err)
+		}
+		if r, err := src.Fetch(scoped, FetchInput{SessionID: "other", Protocol: schema.ProtocolOpenAIChat}); err != nil || len(r.Messages) > 0 {
+			t.Fatal(r, err)
+		}
+		if r, err := (&SessionMemorySource{}).Fetch(scoped, FetchInput{}); err != nil || r.Report.Note != "request owns goal history" {
+			t.Fatal(r, err)
+		}
+	}
+}

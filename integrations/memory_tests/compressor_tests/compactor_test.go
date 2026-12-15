@@ -353,45 +353,26 @@ func TestIntegration_CompactIfNeeded_ThresholdBehavior(t *testing.T) {
 
 // TestIntegration_ConversationCompactor_MaxInputTokensTruncation verifies
 // that WithMaxInputTokens correctly limits the input to the summarizer,
-// inserting an omission marker when the eligible messages exceed the budget.
-func TestIntegration_ConversationCompactor_MaxInputTokensTruncation(t *testing.T) {
-	var receivedMessages []schema.Message
-	capturingSummarizer := func(_ context.Context, msgs []schema.Message) (string, error) {
-		receivedMessages = make([]schema.Message, len(msgs))
-		copy(receivedMessages, msgs)
-		return fmt.Sprintf("Truncated summary of %d input messages", len(msgs)), nil
-	}
-
-	// Use a very small maxInputTokens to force truncation.
-	compactor := memory.NewConversationCompactor(capturingSummarizer, 1).
-		WithMaxInputTokens(20) // very small limit
-
-	// Build a large conversation with many eligible messages.
-	msgs := buildConversation(10)
-	originalEligible := len(msgs) - 3 // system + last pair excluded
-
-	result, _, err := compactor.Compact(context.Background(), msgs)
-	if err != nil {
-		t.Fatalf("Compact: %v", err)
-	}
-
-	// Verify summarizer received fewer messages than the full eligible set.
-	if len(receivedMessages) >= originalEligible {
-		t.Errorf("summarizer received %d messages, expected less than %d (truncated)", len(receivedMessages), originalEligible)
-	}
-
-	// Verify an omission marker is present in the summarizer input.
-	hasOmissionMarker := false
-	for _, m := range receivedMessages {
-		if strings.Contains(m.Text(), "messages omitted") {
-			hasOmissionMarker = true
-			break
+// including all eligible text across bounded calls.
+func TestIntegration_ConversationCompactor_MaxInputTokens(t *testing.T) {
+	var got, want strings.Builder
+	c := memory.NewConversationCompactor(func(_ context.Context, ms []schema.Message) (string, error) {
+		if memory.EstimateMessages(nil, ms) > 20 {
+			t.Fatal("oversize batch")
 		}
+		for _, m := range ms {
+			got.WriteString(m.Text())
+		}
+		return "summary", nil
+	}, 1).WithMaxInputTokens(20)
+	msgs := buildConversation(10)
+	for _, m := range msgs[1 : len(msgs)-2] {
+		want.WriteString(m.Text())
 	}
-	if !hasOmissionMarker {
-		t.Error("truncated summarizer input should contain an omission marker")
+	result, _, err := c.Compact(t.Context(), msgs)
+	if err != nil || got.String() != want.String() {
+		t.Fatalf("source coverage: %v", err)
 	}
-
 	// Verify result is still well-formed.
 	if len(result) < 3 {
 		t.Errorf("expected at least 3 messages in result (system + summary + protected), got %d", len(result))

@@ -177,3 +177,46 @@ func TestUpgradeGoals(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCompactionEvents(t *testing.T) {
+	f, err := NewFileTreeStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []GoalStore{NewMapTreeStore(), f} {
+		ctx := t.Context()
+		var version, event uint64
+		apply := func(key string, want bool, changes ...Change) string {
+			b := Batch{RequestID: key, Expected: version, Changes: changes}
+			r, e := s.Apply(ctx, "case", b)
+			if e != nil {
+				t.Fatal(key, e)
+			}
+			if _, e = s.Apply(ctx, "case", b); e != nil {
+				t.Fatal(e)
+			}
+			version++
+			if want {
+				event = version
+			}
+			tr, e := s.GetTree(ctx, "case")
+			if e != nil || tr.LastCompactionEventVersion != event || tr.Version != version {
+				t.Fatal(key, tr, e)
+			}
+			return r.ID
+		}
+		a := apply("a", false, Change{Op: "create", Title: "same"})
+		b := apply("b", false, Change{Op: "create", Title: "same"})
+		apply("same", false, Change{Op: "select", ID: a})
+		apply("switch", true, Change{Op: "select", ID: b})
+		apply("compound", true, Change{Op: "pause", ID: b}, Change{Op: "refine", ID: a, Constraints: []string{"read"}}, Change{Op: "select", ID: a})
+		apply("noop", false, Change{Op: "refine", ID: a, Constraints: []string{"read"}})
+		apply("progress", false, Change{Op: "progress", ID: a, Reason: "test"})
+		apply("block", true, Change{Op: "block", ID: a, Reason: "no input"})
+		apply("resume", true, Change{Op: "resume", ID: b})
+		apply("complete", true, Change{Op: "complete", ID: b, Approved: true})
+		apply("replace", true, Change{Op: "replace", ID: a, Title: "new", Objective: "new"})
+		tr, _ := s.GetTree(ctx, "case")
+		apply("cancel", true, Change{Op: "cancel", ID: tr.Focus().ID})
+	}
+}

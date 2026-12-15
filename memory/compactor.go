@@ -60,7 +60,7 @@ func (c *ConversationCompactor) WithTokenEstimator(est TokenEstimator) *Conversa
 }
 
 // WithMaxInputTokens sets the maximum token count for the summarizer input.
-// If the eligible messages exceed this, the input is truncated with an omission marker.
+// Oversized inputs are split into bounded batches without dropping the middle.
 // This prevents the summarization call itself from exceeding the context window.
 func (c *ConversationCompactor) WithMaxInputTokens(n int) *ConversationCompactor {
 	c.maxInputTokens = n
@@ -85,8 +85,7 @@ func (c *ConversationCompactor) EstimateTokens(messages []schema.Message) int {
 // Compact compresses messages by summarizing eligible (non-protected) messages.
 // Returns the compressed message slice and the estimated token count of the result.
 //
-// Protected messages: the first message if it is a system message, plus the last
-// protectedTurns user/assistant exchange pairs.
+// Protected messages include the host prefix, recent user turns and any pending request or tool group.
 //
 // The summary replaces all eligible messages with a single system-role message
 // carrying metadata {"compressed": true, "source_count": N, "strategy": "conversation_compact"}.
@@ -100,65 +99,16 @@ func (c *ConversationCompactor) Compact(ctx context.Context, messages []schema.M
 	}
 
 	// Identify system prompt.
-	systemIdx := -1
-	if messages[0].Role() == schema.RoleSystem {
-		systemIdx = 0
-	}
-
-	// Walk backward to find protected tail (last protectedTurns user/assistant pairs).
-	protectedStart := len(messages)
-	pairsFound := 0
-
-	for i := len(messages) - 1; i >= 0 && pairsFound < c.protectedTurns; i-- {
-		// Skip system prompt.
-		if i == systemIdx {
-			break
-		}
-
-		if messages[i].Role() == schema.RoleAssistant {
-			// Look for the preceding user message.
-			if i > 0 && messages[i-1].Role() == schema.RoleUser && i-1 != systemIdx {
-				protectedStart = i - 1
-				pairsFound++
-				i-- // skip the user message we just consumed
-			} else {
-				// Standalone assistant message; protect it as part of a partial pair.
-				protectedStart = i
-			}
-		}
-	}
-
-	// Determine eligible range.
-	eligibleStart := 0
-	if systemIdx == 0 {
-		eligibleStart = 1
-	}
-
-	eligibleEnd := protectedStart
-
-	// If no eligible messages, return as-is.
-	if eligibleStart >= eligibleEnd {
+	start, end := CompactionRange(messages, c.protectedTurns)
+	if start >= end {
 		return messages, c.EstimateTokens(messages), nil
 	}
-
-	eligible := messages[eligibleStart:eligibleEnd]
-
-	// Optionally truncate summarizer input.
-	summarizerInput := eligible
-	if c.maxInputTokens > 0 {
-		inputTokens := c.EstimateTokens(eligible)
-		if inputTokens > c.maxInputTokens {
-			summarizerInput = c.truncateInput(eligible)
-		}
-	}
-
-	// Call summarizer.
-	summaryText, err := c.summarizer(ctx, summarizerInput)
+	eligible := messages[start:end]
+	summaryText, err := c.Summarize(ctx, eligible)
 	if err != nil {
 		return nil, 0, fmt.Errorf("compactor summarize: %w", err)
 	}
 
-	// Build summary message in the wire form of the conversation it replaces.
 	summaryMsg := schema.NewSystemMessage(schema.ProtocolOf(messages), summaryText)
 	summaryMsg.Metadata = map[string]any{
 		"compressed":   true,
@@ -167,45 +117,13 @@ func (c *ConversationCompactor) Compact(ctx context.Context, messages []schema.M
 	}
 
 	// Reassemble: [systemPrompt] + [summaryMsg] + [protectedTail].
-	var result []schema.Message
-	if systemIdx == 0 {
-		result = append(result, messages[0])
-	}
-
+	result := append([]schema.Message{}, messages[:start]...)
 	result = append(result, summaryMsg)
-	result = append(result, messages[protectedStart:]...)
-
+	result = append(result, messages[end:]...)
 	return result, c.EstimateTokens(result), nil
 }
 
-// truncateInput keeps the first and last portions of eligible messages,
-// inserting an omission marker in the middle.
-func (c *ConversationCompactor) truncateInput(eligible []schema.Message) []schema.Message {
-	if len(eligible) <= 2 {
-		return eligible
-	}
-
-	// Keep first third and last third.
-	keepCount := len(eligible) / 3
-	if keepCount == 0 {
-		keepCount = 1
-	}
-
-	omitted := len(eligible) - 2*keepCount
-	marker := schema.NewSystemMessage(
-		schema.ProtocolOf(eligible),
-		fmt.Sprintf("[... %d messages omitted ...]", omitted),
-	)
-
-	result := make([]schema.Message, 0, 2*keepCount+1)
-	result = append(result, eligible[:keepCount]...)
-	result = append(result, marker)
-	result = append(result, eligible[len(eligible)-keepCount:]...)
-
-	return result
-}
-
-// CompactIfNeeded checks the estimated token count and compresses if above the threshold.
+// CompactIfNeeded publishes a smaller history when the threshold is reached.
 // Returns the (possibly compressed) messages, updated token estimate, whether compaction
 // occurred, and any error.
 // This is a convenience for callers (CLI, HTTP handler) to avoid duplicating the check logic.
@@ -220,7 +138,7 @@ func CompactIfNeeded(
 	}
 
 	tokens := compactor.EstimateTokens(messages)
-	if tokens <= threshold {
+	if tokens < threshold {
 		return messages, tokens, false, nil
 	}
 
@@ -229,5 +147,8 @@ func CompactIfNeeded(
 		return messages, tokens, false, err
 	}
 
+	if newTokens >= tokens {
+		return messages, tokens, false, nil
+	}
 	return compressed, newTokens, true, nil
 }

@@ -56,3 +56,9 @@
 
 - **性能**:token 估算与压缩在装配路径上,须保持轻量;召回类 Source 应可降级(后端不可用时跳过)。
 - **可审计**:装配结果可追溯到各 Source 的贡献;`BuildReport` 与 `EventContextBuilt` 共用同一份 Source 计数和预算分解。workspace plan 超字节上限时以稳定 note `workspace_tail_keep` 标明 tail-keep。估算偏低仍可能被 provider 拒绝,调用方应在窗口内保留安全余量。
+
+## 会话预算与目标投影
+
+NewCompactionPolicy 对模型窗口先预留 10%，再按正常比例向下取整。提前线与最小增量线相对正常线向上取整，包含等号。Reason 优先返回 normal，未达正常线时才检查有效目标事件、提前线与增量线。提前比例为 0 时关闭事件触发。通用 memory 包无需持有 Session Tree。
+
+CompactionRange 给出可替换的半开区间。ConversationCompactor 按估算器限制每批输入，最多 128 批，各批摘要按顺序合并。模型请求的额外提示、工具与输出预留由宿主核算。GoalSummarySource 只在请求会话、目标和版本一致时提供可裁剪的引用数据。WithGoalHistory 表明请求已管理历史，SessionMemorySource 跳过同源会话回注。GoalSource 中的有效限制始终属于必需内容。

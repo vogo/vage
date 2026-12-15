@@ -59,6 +59,11 @@ func (s *SessionMemorySource) Name() string { return SourceNameSessionMemory }
 func (s *SessionMemorySource) Fetch(ctx context.Context, in FetchInput) (FetchResult, error) {
 	rep := schema.ContextSourceReport{Source: SourceNameSessionMemory}
 
+	if _, managed := ctx.Value(handoffKey{}).(handoff); managed {
+		rep.Status = StatusSkipped
+		rep.Note = "request owns goal history"
+		return FetchResult{Report: rep}, nil
+	}
 	if s.Manager == nil || s.Manager.Session() == nil {
 		rep.Status = StatusSkipped
 		rep.Note = "no session memory"

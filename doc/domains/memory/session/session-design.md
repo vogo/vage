@@ -36,3 +36,7 @@ MapTreeStore and FileTreeStore implement the optional tree.GoalStore capability.
 A batch commits under one tree version with one request ID. Repeating the same ID and changes returns the saved receipt. Changing the payload or submitting a stale version fails. IDs in the receipt follow operation order. A session lease spans a host turn, with short storage locks per commit. File writers use an advisory lock and atomic replacement. Use a local filesystem supporting these semantics. Legacy writers do not coordinate with managed hosts and must be stopped before upgrade. Keep administration and whole-session deletion under the host lease.
 
 Managed trees reject legacy node mutations. Upgrade is explicit and creates a legacy backup on disk. Reverting to an older binary requires restoring the backup after exporting subsequent work. Current task paths and open branches survive promotion. A changed snapshot invalidates an in-flight summary. Hooks notify readers after a successful commit, and readers refresh the entire snapshot. The receipt protects tree mutations only. External side effects require independent idempotency.
+
+## 目标事件的持久化
+
+LastCompactionEventVersion 与受管目标批次共享树版本和写事务。一个批次中的任意有效事件都会留下该批次版本，末项即使只是进度也不会抹掉先前事件。重复回执和回滚均不推进。MapTreeStore 与 FileTreeStore 使用相同判定。该字段缺省为零，旧会话无需迁移。读取端按上次判断版本合并事件，压缩成功覆盖范围单独记录，避免跳过压缩时误清新增量。

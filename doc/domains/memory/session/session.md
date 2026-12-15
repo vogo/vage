@@ -58,3 +58,9 @@
 The optional managed format uses a neutral session root. Its direct goal children represent independent deliverables. Replanning changes the task branch of a goal. A goal keeps its identity and advances its revision when requirements change. The active ancestor of the cursor determines focus. Temporary inspection leaves the cursor intact.
 
 Goal completion requires evidence for every acceptance item at the current revision or explicit user approval. Evidence references are assertions supplied by the host. Applications remain responsible for their validity and for authenticating the caller. A successful Run alone cannot close a goal. See [storage and projection](session-design.md#goal-transactions).
+
+## 目标变化与上下文压缩
+
+切换到另一目标、暂停、阻塞、完成、实际修订、取消、替换以及恢复先前暂停的目标，都会为宿主留下提前压缩的判断机会。首次选择、只读查看、重复选择、单纯移动任务游标或写进度不会单独产生机会。无论摘要是否生成，目标状态在命令提交后立即生效。
+
+用户直接认可的完成记录保留 ApprovalSource。证据完成按当前 Revision 的验收引用核对。旧记录没有该字段时不推断用户已认可，摘要也不能补造认可或验收证据。
