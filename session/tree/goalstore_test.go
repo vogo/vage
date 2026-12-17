@@ -220,3 +220,39 @@ func TestCompactionEvents(t *testing.T) {
 		apply("cancel", true, Change{Op: "cancel", ID: tr.Focus().ID})
 	}
 }
+
+func TestGoalPreviewMatchesCommit(t *testing.T) {
+	ctx := t.Context()
+	s := NewMapTreeStore()
+	changes := []Change{{Op: "create", Title: "A"}, {Op: "refine", ID: "$new", Objective: "updated"}, {Op: "replace", ID: "$new", Title: "B"}, {Op: "pause", ID: "$new"}, {Op: "resume", ID: "$new"}}
+	p, err := PreviewGoals(&SessionTree{SessionID: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, c := range changes {
+		id, err := p.Step(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	r, err := s.Apply(ctx, "s", Batch{RequestID: "batch", Changes: changes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := s.GetTree(ctx, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := p.View()
+	if v.Version != tr.Version || v.LastCompactionEventVersion != tr.LastCompactionEventVersion || len(v.Receipts) != 0 || v.Focus().ID != ids[2] || tr.Focus().ID != r.IDs[2] {
+		t.Fatal("cursor, event or receipt mismatch")
+	}
+	for i, id := range ids {
+		a, b := v.Nodes[id], tr.Nodes[r.IDs[i]]
+		if a.Title != b.Title || a.Status != b.Status || a.Revision != b.Revision || a.Goal.Objective != b.Goal.Objective {
+			t.Fatal(i, a, b)
+		}
+	}
+}

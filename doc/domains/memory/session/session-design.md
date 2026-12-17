@@ -40,3 +40,7 @@ Managed trees reject legacy node mutations. Upgrade is explicit and creates a le
 ## 目标事件的持久化
 
 LastCompactionEventVersion 与受管目标批次共享树版本和写事务。一个批次中的任意有效事件都会留下该批次版本，末项即使只是进度也不会抹掉先前事件。重复回执和回滚均不推进。MapTreeStore 与 FileTreeStore 使用相同判定。该字段缺省为零，旧会话无需迁移。读取端按上次判断版本合并事件，压缩成功覆盖范围单独记录，避免跳过压缩时误清新增量。
+
+## 批内目标预演
+
+宿主需要在提交前按操作顺序解释相对引用。PreviewGoals 在隔离副本上逐步执行普通目标操作，与 Apply 共享焦点、Revision、$new 和压缩事件规则。View 只供读取，下一步会改变视图。预演失败后应丢弃副本。预演不会获取租约、产生回执或写入存储，生成的 ID 仅在副本内有效。批次大小、版本、幂等、最终树校验和持久化仍由 Apply 负责。升级旧树使用原有的显式升级流程。

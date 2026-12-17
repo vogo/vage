@@ -148,6 +148,89 @@ func migrate(t *SessionTree, now time.Time) error {
 }
 
 func (r Receipt) clone() Receipt { r.IDs = append([]string(nil), r.IDs...); return r }
+
+// GoalPreview evaluates ordinary goal changes on an isolated working tree.
+// Generated IDs are provisional. Only Apply verifies the transaction envelope,
+// checks the final tree and persists a receipt. Discard a failed preview.
+type GoalPreview struct {
+	tree                *SessionTree
+	source, lastCreated string
+	now                 time.Time
+}
+
+// PreviewGoals accepts a managed snapshot or an empty session.
+func PreviewGoals(old *SessionTree) (*GoalPreview, error) {
+	if old == nil {
+		return nil, ErrInvalidArgument
+	}
+	id := old.SessionID
+	if old.RootID == "" {
+		if len(old.Nodes) != 0 || old.Version != 0 {
+			return nil, ErrInvalidArgument
+		}
+		old = nil
+	} else if err := old.ValidateGoals(); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	return &GoalPreview{tree: beginGoals(old, id, now), source: "preview", now: now}, nil
+}
+
+func beginGoals(old *SessionTree, id string, now time.Time) *SessionTree {
+	t := cloneTree(old)
+	if t == nil {
+		t = &SessionTree{Nodes: map[string]*TreeNode{}, SessionID: id}
+		t.RootID = t.appendNode(nil, TreeNode{Type: NodeSession, Title: "Session"}, now).ID
+	}
+	t.FormatVersion = GoalFormat
+	t.Version++
+	t.UpdatedAt = now
+
+	return t
+}
+
+// View is borrowed for read-only use until the next Step.
+func (p *GoalPreview) View() *SessionTree { return p.tree }
+
+// Step uses the same cursor, revision and event rules as an atomic batch.
+func (p *GoalPreview) Step(c Change) (string, error) {
+	t := p.tree
+	if t == nil {
+		return "", ErrInvalidArgument
+	}
+	if c.ID == "$new" {
+		c.ID = p.lastCreated
+	}
+	previous := t.Focus()
+	var revision uint64
+	if n := t.Nodes[c.ID]; n != nil {
+		revision = n.Revision
+	}
+	id, err := t.apply(c, p.source, p.now)
+	if err != nil {
+		return "", err
+	}
+	switch c.Op {
+	case "pause", "block", "cancel", "replace", "complete":
+		t.LastCompactionEventVersion = t.Version
+	case "refine":
+		if t.Nodes[c.ID].Revision != revision {
+			t.LastCompactionEventVersion = t.Version
+		}
+	}
+	if next := t.Focus(); next != nil && previous != next && (previous != nil || c.Op == "resume") {
+		t.LastCompactionEventVersion = t.Version
+	}
+
+	if c.Op == "create" || c.Op == "replace" {
+		p.lastCreated = id
+	}
+	if len(t.Nodes) > MaxNodes {
+		return "", ErrTreeFull
+	}
+	return id, nil
+}
+
 func prepare(old *SessionTree, id string, b Batch, now time.Time) (*SessionTree, Receipt, error) {
 	var zero Receipt
 	if strings.TrimSpace(b.RequestID) == "" || len(b.RequestID) > 128 || len(b.Changes) == 0 || len(b.Changes) > MaxNodes {
@@ -186,14 +269,7 @@ func prepare(old *SessionTree, id string, b Batch, now time.Time) (*SessionTree,
 	} else if b.Expected != 0 || upgrade {
 		return nil, zero, ErrConflict
 	}
-	t := cloneTree(old)
-	if t == nil {
-		t = &SessionTree{Nodes: map[string]*TreeNode{}, SessionID: id}
-		t.RootID = t.appendNode(nil, TreeNode{Type: NodeSession, Title: "Session"}, now).ID
-	}
-	t.FormatVersion = GoalFormat
-	t.Version++
-	t.UpdatedAt = now
+	t := beginGoals(old, id, now)
 	if t.Receipts == nil {
 		t.Receipts = map[string]Receipt{}
 	}
@@ -208,38 +284,13 @@ func prepare(old *SessionTree, id string, b Batch, now time.Time) (*SessionTree,
 		r.ID = t.Nodes[t.RootID].Children[0]
 		r.IDs = []string{r.ID}
 	} else {
-		lastCreated := ""
+		steps := GoalPreview{tree: t, source: b.RequestID, now: now}
 		for _, c := range b.Changes {
-			if c.ID == "$new" {
-				c.ID = lastCreated
-			}
-			previous := t.Focus()
-			var revision uint64
-			if n := t.Nodes[c.ID]; n != nil {
-				revision = n.Revision
-			}
-			r.ID, err = t.apply(c, b.RequestID, now)
+			r.ID, err = steps.Step(c)
 			if err != nil {
 				return nil, zero, err
 			}
-			switch c.Op {
-			case "pause", "block", "cancel", "replace", "complete":
-				t.LastCompactionEventVersion = t.Version
-			case "refine":
-				if t.Nodes[c.ID].Revision != revision {
-					t.LastCompactionEventVersion = t.Version
-				}
-			}
-			if next := t.Focus(); next != nil && previous != next && (previous != nil || c.Op == "resume") {
-				t.LastCompactionEventVersion = t.Version
-			}
 			r.IDs = append(r.IDs, r.ID)
-			if c.Op == "create" || c.Op == "replace" {
-				lastCreated = r.ID
-			}
-			if len(t.Nodes) > MaxNodes {
-				return nil, zero, ErrTreeFull
-			}
 		}
 	}
 	if err := t.ValidateGoals(); err != nil {
