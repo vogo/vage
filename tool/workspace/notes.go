@@ -208,9 +208,9 @@ func RegisterNotes(reg *tool.Registry, ws workspace.Workspace) error {
 		return errors.New("workspace.RegisterNotes: workspace is nil")
 	}
 	wt := NewNotesWriteTool(ws)
-	if err := reg.RegisterIfAbsent(wt.ToolDef(), wt.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(wt.ToolDef(), wt.Handler(), tool.EffectWrite); err != nil {
 		return err
 	}
 	rt := NewNotesReadTool(ws)
-	return reg.RegisterIfAbsent(rt.ToolDef(), rt.Handler())
+	return reg.RegisterIfAbsentWithEffect(rt.ToolDef(), rt.Handler(), tool.EffectStateRead)
 }

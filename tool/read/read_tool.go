@@ -369,5 +369,5 @@ func formatDirectoryListing(entries []os.DirEntry, displayDir string) schema.Too
 // Register creates a ReadTool and registers it in the given registry.
 func Register(registry *tool.Registry, opts ...Option) error {
 	rt := New(opts...)
-	return registry.RegisterIfAbsent(rt.ToolDef(), rt.Handler())
+	return registry.RegisterIfAbsentWithEffect(rt.ToolDef(), rt.Handler(), tool.EffectRead)
 }

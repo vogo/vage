@@ -204,5 +204,5 @@ func (wt *WriteTool) writeViaGuard(filePath, content string, createOnly bool) (s
 // Register creates a WriteTool and registers it in the given registry.
 func Register(registry *tool.Registry, opts ...Option) error {
 	wt := New(opts...)
-	return registry.RegisterIfAbsent(wt.ToolDef(), wt.Handler())
+	return registry.RegisterIfAbsentWithEffect(wt.ToolDef(), wt.Handler(), tool.EffectFileEdit)
 }

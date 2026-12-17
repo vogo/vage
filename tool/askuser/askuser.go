@@ -128,5 +128,5 @@ func (t *AskUserTool) Handler() tool.ToolHandler {
 // Returns an error if a tool named "ask_user" is already registered.
 func Register(registry *tool.Registry, interactor UserInteractor, opts ...Option) error {
 	t := New(interactor, opts...)
-	return registry.RegisterIfAbsent(t.ToolDef(), t.Handler())
+	return registry.RegisterIfAbsentWithEffect(t.ToolDef(), t.Handler(), tool.EffectRead)
 }

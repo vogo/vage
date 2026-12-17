@@ -277,13 +277,13 @@ func RegisterScratch(reg *tool.Registry, ws workspace.Workspace, slot string) er
 		return errors.New("workspace.RegisterScratch: slot is empty")
 	}
 	wt := NewScratchWriteTool(ws, slot)
-	if err := reg.RegisterIfAbsent(wt.ToolDef(), wt.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(wt.ToolDef(), wt.Handler(), tool.EffectWrite); err != nil {
 		return err
 	}
 	rt := NewScratchReadTool(ws, slot)
-	if err := reg.RegisterIfAbsent(rt.ToolDef(), rt.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(rt.ToolDef(), rt.Handler(), tool.EffectStateRead); err != nil {
 		return err
 	}
 	lt := NewScratchListTool(ws, slot)
-	return reg.RegisterIfAbsent(lt.ToolDef(), lt.Handler())
+	return reg.RegisterIfAbsentWithEffect(lt.ToolDef(), lt.Handler(), tool.EffectStateRead)
 }

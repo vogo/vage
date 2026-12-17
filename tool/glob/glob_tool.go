@@ -364,5 +364,5 @@ func parseAndSortPaths(output string) []string {
 // Returns an error if a tool named "glob" is already registered.
 func Register(registry *tool.Registry, opts ...Option) error {
 	gt := New(opts...)
-	return registry.RegisterIfAbsent(gt.ToolDef(), gt.Handler())
+	return registry.RegisterIfAbsentWithEffect(gt.ToolDef(), gt.Handler(), tool.EffectRead)
 }

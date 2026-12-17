@@ -164,7 +164,7 @@ func Register(reg *tool.Registry, store *Store) error {
 		return errors.New("todo.Register: store is nil")
 	}
 	t := New(store)
-	return reg.RegisterIfAbsent(t.ToolDef(), t.Handler())
+	return reg.RegisterIfAbsentWithEffect(t.ToolDef(), t.Handler(), tool.EffectSessionUpdate)
 }
 
 // toEventData projects an internal Snapshot into the wire schema type.

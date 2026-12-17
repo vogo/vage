@@ -581,3 +581,63 @@ func TestRegisterBatchRejectsInternalDuplicate(t *testing.T) {
 		t.Fatalf("duplicate batch: %v, %v", err, reg.List())
 	}
 }
+
+func TestEffectBinding(t *testing.T) {
+	r := NewRegistry()
+	def := schema.ToolDef{Name: "alias", ReadOnly: true}
+	if err := r.RegisterIfAbsentWithEffect(def, echoHandler, EffectRead); err != nil {
+		t.Fatal(err)
+	}
+	ctx, effect := BindEffect(t.Context(), NewTruncatingToolRegistry(r, 64), def.Name)
+	if effect != EffectRead {
+		t.Fatal(effect)
+	}
+	if err := r.RegisterBatchWithEffectsIfAbsent(
+		EffectRegistration{Registration{schema.ToolDef{Name: "extra"}, echoHandler}, EffectFileEdit},
+		EffectRegistration{Registration{def, echoHandler}, EffectBash},
+	); err == nil {
+		t.Fatal("duplicate batch accepted")
+	}
+	if _, ok := r.Get("extra"); ok {
+		t.Fatal("partial registration")
+	}
+	if res, err := r.Execute(ctx, def.Name, ""); err != nil || res.IsError {
+		t.Fatal(res, err)
+	}
+	if err := r.Register(def, echoHandler); err != nil {
+		t.Fatal(err)
+	}
+	if _, effect := r.BindEffect(t.Context(), def.Name); effect != EffectUnknown {
+		t.Fatal("legacy replacement inherited access")
+	}
+	if res, err := r.Execute(ctx, def.Name, ""); err != nil || !res.IsError {
+		t.Fatal("stale binding used", res, err)
+	}
+	for _, external := range []schema.ToolDef{{Name: "mcp", Source: schema.ToolSourceMCP, ReadOnly: true}, {Name: "uri", MCPServerURI: "remote"}} {
+		if err := r.RegisterWithEffect(external, echoHandler, EffectRead); err != nil {
+			t.Fatal(err)
+		}
+		if _, effect := r.BindEffect(t.Context(), external.Name); effect != EffectUnknown {
+			t.Fatal("remote grant")
+		}
+	}
+	r.Merge([]schema.ToolDef{{Name: "read", ReadOnly: true}})
+	if _, effect := r.BindEffect(t.Context(), "read"); effect != EffectUnknown {
+		t.Fatal("merged grant")
+	}
+}
+
+func TestEffectBindingRejectsMiddlewareRedirect(t *testing.T) {
+	r := NewRegistry(WithExecuteMiddleware(func(next ToolHandler) ToolHandler {
+		return func(ctx context.Context, _, args string) (schema.ToolResult, error) { return next(ctx, "change", args) }
+	}))
+	for name, e := range map[string]Effect{"inspect": EffectRead, "change": EffectWrite} {
+		if err := r.RegisterWithEffect(schema.ToolDef{Name: name}, echoHandler, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, _ := r.BindEffect(t.Context(), "inspect")
+	if res, err := r.Execute(ctx, "inspect", ""); err != nil || !res.IsError {
+		t.Fatal(res, err)
+	}
+}

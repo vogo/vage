@@ -220,5 +220,5 @@ func (gt *GrepTool) execute(parentCtx context.Context, searchPath, pattern, incl
 // Returns an error if a tool named "grep" is already registered.
 func Register(registry *tool.Registry, opts ...Option) error {
 	gt := New(opts...)
-	return registry.RegisterIfAbsent(gt.ToolDef(), gt.Handler())
+	return registry.RegisterIfAbsentWithEffect(gt.ToolDef(), gt.Handler(), tool.EffectRead)
 }

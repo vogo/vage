@@ -28,6 +28,7 @@ import (
 )
 
 type entry struct {
+	effect  Effect
 	def     schema.ToolDef
 	handler ToolHandler // nil for external (MCP) tools
 }
@@ -105,9 +106,14 @@ func chainExecuteMiddleware(base ToolHandler, middlewares ...ExecuteMiddleware) 
 }
 
 func (r *Registry) Register(def schema.ToolDef, handler ToolHandler) error {
+	return r.RegisterWithEffect(def, handler, EffectUnknown)
+}
+
+// RegisterWithEffect atomically replaces the handler and its local declaration.
+func (r *Registry) RegisterWithEffect(def schema.ToolDef, handler ToolHandler, effect Effect) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.entries[def.Name] = &entry{def: def, handler: handler}
+	r.entries[def.Name] = localEntry(def, handler, effect)
 	return nil
 }
 
@@ -122,9 +128,28 @@ func (r *Registry) RegisterIfAbsent(def schema.ToolDef, handler ToolHandler) err
 	return r.RegisterBatchIfAbsent(Registration{Def: def, Handler: handler})
 }
 
+// EffectRegistration extends Registration without changing existing literals.
+type EffectRegistration struct {
+	Registration
+	Effect Effect
+}
+
+func (r *Registry) RegisterIfAbsentWithEffect(def schema.ToolDef, h ToolHandler, effect Effect) error {
+	return r.RegisterBatchWithEffectsIfAbsent(EffectRegistration{Registration{def, h}, effect})
+}
+
 // RegisterBatchIfAbsent installs all bindings together. A duplicate in
 // the registry or within the batch leaves the registry unchanged.
 func (r *Registry) RegisterBatchIfAbsent(batch ...Registration) error {
+	entries := make([]EffectRegistration, len(batch))
+	for i, b := range batch {
+		entries[i].Registration = b
+	}
+	return r.RegisterBatchWithEffectsIfAbsent(entries...)
+}
+
+// RegisterBatchWithEffectsIfAbsent installs effects and handlers as one batch.
+func (r *Registry) RegisterBatchWithEffectsIfAbsent(batch ...EffectRegistration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	seen := make(map[string]struct{}, len(batch))
@@ -136,7 +161,7 @@ func (r *Registry) RegisterBatchIfAbsent(batch ...Registration) error {
 		seen[name] = struct{}{}
 	}
 	for _, b := range batch {
-		r.entries[b.Def.Name] = &entry{def: b.Def, handler: b.Handler}
+		r.entries[b.Def.Name] = localEntry(b.Def, b.Handler, b.Effect)
 	}
 	return nil
 }
@@ -206,6 +231,13 @@ func (r *Registry) dispatch(ctx context.Context, name, args string) (schema.Tool
 	r.mu.RUnlock()
 	if !ok {
 		return schema.ToolResult{}, fmt.Errorf("tool %q not found", name)
+	}
+	if b, _ := ctx.Value(bindingKey{}).(binding); b.registry != nil {
+		if b.registry != r || b.entry != e {
+			return schema.ErrorResult("", "tool registration changed during authorization"), nil
+		}
+		// A handler may start a new tool invocation with the same context.
+		ctx = context.WithValue(ctx, bindingKey{}, binding{})
 	}
 	if e.handler != nil {
 		return e.handler(ctx, name, args)

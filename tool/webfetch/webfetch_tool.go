@@ -200,5 +200,5 @@ func (t *Tool) Handler() tool.ToolHandler {
 
 func Register(registry *tool.Registry, opts ...Option) error {
 	wt := New(opts...)
-	return registry.RegisterIfAbsent(wt.ToolDef(), wt.Handler())
+	return registry.RegisterIfAbsentWithEffect(wt.ToolDef(), wt.Handler(), tool.EffectNetworkRead)
 }

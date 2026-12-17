@@ -65,3 +65,9 @@ Both paths share the `ask_user` name and parameter schema. The only difference i
 - **安全**:bash 进程隔离;文件工具路径校验集中在 `toolkit`;MCP I/O 脱敏;执行中间件是可选策略接缝而非自动安全边界。
 - **上下文治理**:截断注册表防止单个工具输出撑爆提示;通用字节截断与之分工明确,不承担 token 预算职责。
 - **可扩展**:新增工具 = 实现执行契约并注册;新增技能 = 提供符合标准的技能包;横切策略 = `WithExecuteMiddleware`。
+
+## 工具副作用声明与授权
+
+工具名称和服务端提供的只读提示不能证明 handler 的能力。注册表在本地将 Effect 与 handler 一起安装和替换。普通注册、未提供 handler、外部 MCP 和缺少声明的注册表均按 Unknown 处理。原 ToolRegistry 接口、Registration 字面量和模型协议保持兼容。
+
+宿主通过 RegisterWithEffect 或 RegisterIfAbsentWithEffect 显式声明副作用。批量注册同时检查冲突，避免失败后仅安装部分声明。授权层用 BindEffect 获取 Effect，将返回的 Context 传给 Execute。分派时核对同一注册项，阻止等待确认期间换绑或中间件改派到另一个工具。嵌套调用独立绑定。装饰器需转发声明与绑定，并保留调用 Context。直接调用 handler 不经过这条链。各产品自行决定哪些 Effect 可以免确认。
