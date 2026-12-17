@@ -58,23 +58,23 @@ func Register(reg *tool.Registry, store tree.SessionTreeStore) error {
 	}
 
 	add := newAddTool(store)
-	if err := reg.RegisterIfAbsent(add.ToolDef(), add.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(add.ToolDef(), add.Handler(), tool.EffectWrite); err != nil {
 		return fmt.Errorf("register %s: %w", AddToolName, err)
 	}
 	upd := newUpdateTool(store)
-	if err := reg.RegisterIfAbsent(upd.ToolDef(), upd.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(upd.ToolDef(), upd.Handler(), tool.EffectWrite); err != nil {
 		return fmt.Errorf("register %s: %w", UpdateToolName, err)
 	}
 	cur := newCursorTool(store)
-	if err := reg.RegisterIfAbsent(cur.ToolDef(), cur.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(cur.ToolDef(), cur.Handler(), tool.EffectWrite); err != nil {
 		return fmt.Errorf("register %s: %w", CursorToolName, err)
 	}
 	pro := newPromoteTool(store)
-	if err := reg.RegisterIfAbsent(pro.ToolDef(), pro.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(pro.ToolDef(), pro.Handler(), tool.EffectWrite); err != nil {
 		return fmt.Errorf("register %s: %w", PromoteToolName, err)
 	}
 	zoom := newZoomInTool(store)
-	if err := reg.RegisterIfAbsent(zoom.ToolDef(), zoom.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(zoom.ToolDef(), zoom.Handler(), tool.EffectStateRead); err != nil {
 		return fmt.Errorf("register %s: %w", ZoomInToolName, err)
 	}
 	return nil

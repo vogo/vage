@@ -149,3 +149,11 @@ func (t *TruncatingToolRegistry) Execute(ctx context.Context, name, args string)
 
 	return result, nil
 }
+
+func (t *TruncatingToolRegistry) BindEffect(ctx context.Context, name string) (context.Context, Effect) {
+	return BindEffect(ctx, t.inner, name)
+}
+
+func (t *TruncatingToolRegistry) RegisterWithEffect(def schema.ToolDef, h ToolHandler, effect Effect) error {
+	return RegisterWithEffect(t.inner, def, h, effect)
+}

@@ -205,5 +205,5 @@ func (bt *BashTool) execute(parentCtx context.Context, command string) (schema.T
 // Returns an error if a tool named "bash" is already registered.
 func Register(registry *tool.Registry, opts ...Option) error {
 	bt := New(opts...)
-	return registry.RegisterIfAbsent(bt.ToolDef(), bt.Handler())
+	return registry.RegisterIfAbsentWithEffect(bt.ToolDef(), bt.Handler(), tool.EffectBash)
 }

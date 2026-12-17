@@ -128,9 +128,9 @@ func Register(reg *tool.Registry, store Store) error {
 	}
 
 	st, rt := newSetTool(store), newRecallTool(store)
-	return reg.RegisterBatchIfAbsent(
-		tool.Registration{Def: st.ToolDef(), Handler: st.Handler()},
-		tool.Registration{Def: rt.ToolDef(), Handler: rt.Handler()},
+	return reg.RegisterBatchWithEffectsIfAbsent(
+		tool.EffectRegistration{Registration: tool.Registration{Def: st.ToolDef(), Handler: st.Handler()}, Effect: tool.EffectSessionUpdate},
+		tool.EffectRegistration{Registration: tool.Registration{Def: rt.ToolDef(), Handler: rt.Handler()}, Effect: tool.EffectStateRead},
 	)
 }
 

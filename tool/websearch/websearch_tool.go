@@ -270,7 +270,7 @@ func Register(registry *tool.Registry, opts ...Option) error {
 	if wt == nil {
 		return errors.New("websearch: cannot register without a Provider")
 	}
-	return registry.RegisterIfAbsent(wt.ToolDef(), wt.Handler())
+	return registry.RegisterIfAbsentWithEffect(wt.ToolDef(), wt.Handler(), tool.EffectNetworkRead)
 }
 
 type topicCtxKey struct{}

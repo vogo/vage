@@ -122,7 +122,7 @@ func Register(registry *tool.Registry, ag agent.Agent, opts ...Option) error {
 
 	handler := newHandler(ag, cfg.argExtractor, cfg.session)
 
-	return registry.RegisterIfAbsent(def, handler)
+	return registry.RegisterIfAbsentWithEffect(def, handler, tool.EffectDelegate)
 }
 
 // agentToolError is a sentinel type for agent tool argument errors.

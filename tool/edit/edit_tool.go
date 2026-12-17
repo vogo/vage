@@ -300,5 +300,5 @@ func matchDenyRule(path string, patterns []string) string {
 // Register creates an EditTool and registers it in the given registry.
 func Register(registry *tool.Registry, opts ...Option) error {
 	et := New(opts...)
-	return registry.RegisterIfAbsent(et.ToolDef(), et.Handler())
+	return registry.RegisterIfAbsentWithEffect(et.ToolDef(), et.Handler(), tool.EffectFileEdit)
 }

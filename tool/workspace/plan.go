@@ -142,5 +142,5 @@ func RegisterPlan(reg *tool.Registry, ws workspace.Workspace) error {
 		return errors.New("workspace.RegisterPlan: workspace is nil")
 	}
 	t := NewPlanTool(ws)
-	return reg.RegisterIfAbsent(t.ToolDef(), t.Handler())
+	return reg.RegisterIfAbsentWithEffect(t.ToolDef(), t.Handler(), tool.EffectWrite)
 }

@@ -67,11 +67,11 @@ func Register(reg *tool.Registry, store vector.VectorStore, embedder vector.Embe
 	}
 
 	st := newSearchTool(store, embedder)
-	if err := reg.RegisterIfAbsent(st.ToolDef(), st.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(st.ToolDef(), st.Handler(), tool.EffectStateRead); err != nil {
 		return fmt.Errorf("register %s: %w", SearchToolName, err)
 	}
 	at := newAddTool(store, embedder)
-	if err := reg.RegisterIfAbsent(at.ToolDef(), at.Handler()); err != nil {
+	if err := reg.RegisterIfAbsentWithEffect(at.ToolDef(), at.Handler(), tool.EffectWrite); err != nil {
 		return fmt.Errorf("register %s: %w", AddToolName, err)
 	}
 	return nil
